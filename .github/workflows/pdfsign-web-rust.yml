@@ -79,7 +79,9 @@ jobs:
       - name: SoftHSM job e2e
         env:
           PDFSIGN_BIN: pdfsign-signer-rust/target/debug/pdfsign
-        run: bash pdfsign-web-rust/scripts/e2e-web-job.sh
+        run: |
+          bash pdfsign-web-rust/scripts/e2e-web-job.sh
+          bash pdfsign-web-rust/scripts/e2e-web-template.sh
       - name: Job security regressions
         run: bash pdfsign-web-rust/scripts/test-job-security.sh
       - name: Storage HMAC auth

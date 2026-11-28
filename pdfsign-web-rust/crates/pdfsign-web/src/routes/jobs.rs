@@ -25,8 +25,18 @@ use sqlx::FromRow;
 pub struct CreateJobBody {
     pub document_id: String,
     pub template_id: Option<String>,
-    pub placement: Value,
+    /// Legacy single box; ignored when `signatures` is given.
+    pub placement: Option<Value>,
+    /// One signature per box (first = main signature).
+    #[serde(default)]
+    pub signatures: Vec<Value>,
+    /// Initials boxes ("ký nháy") shown by the main signature on other pages.
+    #[serde(default)]
+    pub initials: Vec<Value>,
 }
+
+const MAX_SIGNATURE_BOXES: usize = 10;
+const MAX_INITIAL_BOXES: usize = 500;
 
 #[derive(FromRow)]
 struct JobRow {
@@ -37,6 +47,10 @@ struct JobRow {
     placement_json: String,
     template_id: Option<String>,
     seal_image_key: Option<String>,
+    template_json: Option<String>,
+    signature_image_key: Option<String>,
+    signatures_json: Option<String>,
+    initials_json: Option<String>,
     launch_jti: String,
     launch_used_at: Option<chrono::DateTime<chrono::Utc>>,
     idempotency_key: String,
@@ -53,7 +67,30 @@ pub async fn create(
     headers: HeaderMap,
     Json(body): Json<CreateJobBody>,
 ) -> AppResult<(CookieJar, Json<Value>)> {
-    let placement = Placement::normalize(&body.placement)?;
+    let signatures: Vec<Placement> = if body.signatures.is_empty() {
+        let raw = body
+            .placement
+            .as_ref()
+            .ok_or_else(|| AppError::bad("Chưa chọn vị trí chữ ký"))?;
+        vec![Placement::normalize(raw)?]
+    } else {
+        body.signatures
+            .iter()
+            .map(Placement::normalize)
+            .collect::<AppResult<_>>()?
+    };
+    if signatures.len() > MAX_SIGNATURE_BOXES {
+        return Err(AppError::bad("Tối đa 10 ô chữ ký trên một tài liệu"));
+    }
+    let initials: Vec<Placement> = body
+        .initials
+        .iter()
+        .map(Placement::normalize)
+        .collect::<AppResult<_>>()?;
+    if initials.len() > MAX_INITIAL_BOXES {
+        return Err(AppError::bad("Quá nhiều ô ký nháy"));
+    }
+    let placement = signatures[0].clone();
     let mut jar = jar;
     let mut guest_remaining = None;
 
@@ -88,6 +125,15 @@ pub async fn create(
     };
     let (doc_id, _public_id, _uid, _gid) =
         doc.ok_or_else(|| AppError::not_found("Không tìm thấy tài liệu"))?;
+    let (template, seal_key, signature_key) = crate::routes::templates::resolve_for_job(
+        &state,
+        user.0.as_ref().map(|u| u.id.as_str()),
+        body.template_id.as_deref(),
+    )
+    .await?;
+    let to_json = |list: &[Placement]| {
+        Value::Array(list.iter().map(Placement::to_json).collect()).to_string()
+    };
 
     let ver: Option<(String,)> = sqlx::query_as(
         r#"SELECT id FROM document_versions WHERE document_id = $1
@@ -96,7 +142,9 @@ pub async fn create(
     .bind(&doc_id)
     .fetch_optional(&state.db)
     .await?;
-    let ver_id = ver.ok_or_else(|| AppError::not_found("Tài liệu chưa có phiên bản"))?.0;
+    let ver_id = ver
+        .ok_or_else(|| AppError::not_found("Tài liệu chưa có phiên bản"))?
+        .0;
 
     let job_id = generate_id("job_");
     let jti = generate_jti();
@@ -115,8 +163,9 @@ pub async fn create(
     sqlx::query(
         r#"INSERT INTO signing_jobs (
              id, document_version_id, document_id, status, placement_json, template_id,
-             launch_jti, idempotency_key, expires_at
-           ) VALUES ($1,$2,$3,'READY',$4,$5,$6,$7,$8)"#,
+             launch_jti, idempotency_key, expires_at,
+             template_json, seal_image_key, signature_image_key, signatures_json, initials_json
+           ) VALUES ($1,$2,$3,'READY',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)"#,
     )
     .bind(&job_id)
     .bind(&ver_id)
@@ -126,6 +175,11 @@ pub async fn create(
     .bind(&jti)
     .bind(&idem)
     .bind(expires_at)
+    .bind(serde_json::to_string(&template).map_err(|e| AppError::bad(e.to_string()))?)
+    .bind(seal_key.as_deref())
+    .bind(signature_key.as_deref())
+    .bind(to_json(&signatures))
+    .bind(to_json(&initials))
     .execute(&state.db)
     .await?;
 
@@ -165,7 +219,13 @@ pub async fn handshake(
         .bind(&claims.job)
         .fetch_optional(&state.db)
         .await?
-        .ok_or_else(|| AppError::coded(StatusCode::NOT_FOUND, "JOB_NOT_FOUND", "Không tìm thấy phiên ký"))?;
+        .ok_or_else(|| {
+            AppError::coded(
+                StatusCode::NOT_FOUND,
+                "JOB_NOT_FOUND",
+                "Không tìm thấy phiên ký",
+            )
+        })?;
 
     if job.launch_jti != claims.jti {
         return Err(AppError::coded(
@@ -209,7 +269,11 @@ pub async fn handshake(
                 .fetch_optional(&state.db)
                 .await?
                 .ok_or_else(|| {
-                    AppError::coded(StatusCode::NOT_FOUND, "JOB_NOT_FOUND", "Không tìm thấy phiên ký")
+                    AppError::coded(
+                        StatusCode::NOT_FOUND,
+                        "JOB_NOT_FOUND",
+                        "Không tìm thấy phiên ký",
+                    )
                 })?;
             if again.status != "READY" {
                 return Err(AppError::coded(
@@ -267,7 +331,13 @@ async fn load_job_for_access(state: &AppState, headers: &HeaderMap) -> AppResult
         .bind(&claims.job)
         .fetch_optional(&state.db)
         .await?
-        .ok_or_else(|| AppError::coded(StatusCode::NOT_FOUND, "JOB_NOT_FOUND", "Không tìm thấy phiên ký"))?;
+        .ok_or_else(|| {
+            AppError::coded(
+                StatusCode::NOT_FOUND,
+                "JOB_NOT_FOUND",
+                "Không tìm thấy phiên ký",
+            )
+        })?;
     if Utc::now() > job.expires_at && job.status == "READY" {
         return Err(AppError::coded(
             StatusCode::GONE,
@@ -314,11 +384,19 @@ pub async fn signer_job(
         state.cfg.api_base(),
         job.id
     );
-    let seal_image_url = job.seal_image_key.as_ref().map(|k| {
-        state
-            .storage
-            .signed_file_url(&state.cfg.jwt_secret, k, 3600)
-    });
+    // Stamp images are sensitive: short-lived links, fetched right after the handshake.
+    let image_url = |k: &String| state.storage.signed_file_url(&state.cfg.jwt_secret, k, 600);
+    let seal_image_url = job.seal_image_key.as_ref().map(image_url);
+    let signature_image_url = job.signature_image_key.as_ref().map(image_url);
+    let boxes = |raw: &Option<String>| -> Vec<Value> {
+        raw.as_deref()
+            .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
+            .unwrap_or_default()
+    };
+    let template: Option<Value> = job
+        .template_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok());
 
     Ok(Json(json!({
         "jobId": job.id,
@@ -327,7 +405,11 @@ pub async fn signer_job(
         "placement": placement,
         "downloadUrl": download_url,
         "storageKeyHint": storage_key,
+        "signatures": boxes(&job.signatures_json),
+        "initials": boxes(&job.initials_json),
         "sealImageUrl": seal_image_url,
+        "signatureImageUrl": signature_image_url,
+        "template": template,
         "templateId": job.template_id,
         "idempotencyKey": job.idempotency_key,
         "expiresAt": job.expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -360,7 +442,9 @@ pub async fn signer_file(
     .bind(&q.job)
     .fetch_optional(&state.db)
     .await?;
-    let key = key.ok_or_else(|| AppError::not_found("Không tìm thấy file"))?.0;
+    let key = key
+        .ok_or_else(|| AppError::not_found("Không tìm thấy file"))?
+        .0;
     let bytes = state.storage.read(&key).await?;
     Ok((
         [(axum::http::header::CONTENT_TYPE, "application/pdf")],
@@ -416,7 +500,11 @@ pub async fn complete(
             .fetch_optional(&state.db)
             .await?
             .ok_or_else(|| {
-                AppError::coded(StatusCode::NOT_FOUND, "JOB_NOT_FOUND", "Không tìm thấy phiên ký")
+                AppError::coded(
+                    StatusCode::NOT_FOUND,
+                    "JOB_NOT_FOUND",
+                    "Không tìm thấy phiên ký",
+                )
             })?;
         if again.status == "COMPLETED" {
             if let Some(raw) = &again.complete_response_json {
@@ -615,7 +703,13 @@ pub async fn status(
     } else {
         None
     }
-    .ok_or_else(|| AppError::coded(StatusCode::NOT_FOUND, "JOB_NOT_FOUND", "Không tìm thấy phiên ký"))?;
+    .ok_or_else(|| {
+        AppError::coded(
+            StatusCode::NOT_FOUND,
+            "JOB_NOT_FOUND",
+            "Không tìm thấy phiên ký",
+        )
+    })?;
 
     let mut status = job.status.clone();
     if status == "READY" && Utc::now() > job.expires_at {

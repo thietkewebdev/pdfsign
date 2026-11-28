@@ -6,6 +6,7 @@ pub mod guest;
 pub mod health;
 pub mod jobs;
 pub mod storage;
+pub mod templates;
 pub mod uploads;
 pub mod verify;
 
@@ -43,6 +44,18 @@ pub fn router(state: AppState) -> Router {
         .route("/uploads", post(uploads::create))
         .route("/uploads/{id}/chunks/{n}", put(uploads::put_chunk))
         .route("/uploads/{id}/finish", post(uploads::finish))
+        .route("/templates", get(templates::list).post(templates::create))
+        .route("/templates/preview", post(templates::preview))
+        .route(
+            "/templates/{id}",
+            put(templates::update).delete(templates::delete),
+        )
+        .route(
+            "/templates/{id}/image/{slot}",
+            get(templates::get_image)
+                .put(templates::put_image)
+                .delete(templates::delete_image),
+        )
         .route("/jobs", post(jobs::create))
         .route("/jobs/{job_id}/status", get(jobs::status))
         .route("/signer/handshake", post(jobs::handshake))
