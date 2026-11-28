@@ -19,4 +19,6 @@ ALTER TABLE signing_jobs
   ADD COLUMN IF NOT EXISTS template_json TEXT,
   ADD COLUMN IF NOT EXISTS signature_image_key TEXT,
   ADD COLUMN IF NOT EXISTS signatures_json TEXT,
-  ADD COLUMN IF NOT EXISTS initials_json TEXT;
+  ADD COLUMN IF NOT EXISTS initials_json TEXT,
+  -- Why the desktop app was refused (e.g. APP_OUTDATED), shown by the waiting web page.
+  ADD COLUMN IF NOT EXISTS last_error_code TEXT;

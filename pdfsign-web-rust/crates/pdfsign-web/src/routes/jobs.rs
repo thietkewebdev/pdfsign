@@ -52,6 +52,7 @@ struct JobRow {
     signatures_json: Option<String>,
     initials_json: Option<String>,
     cert_meta_json: Option<String>,
+    last_error_code: Option<String>,
     launch_jti: String,
     launch_used_at: Option<chrono::DateTime<chrono::Utc>>,
     idempotency_key: String,
@@ -204,6 +205,46 @@ pub async fn create(
 #[serde(rename_all = "camelCase")]
 pub struct HandshakeBody {
     pub launch_token: String,
+    /// Desktop app version (sent since 0.3.4; absent = older app).
+    #[serde(default)]
+    pub app_version: Option<String>,
+}
+
+/// First desktop version that draws web templates, several boxes and initials.
+const MIN_APP_FOR_WEB_LOOK: (u64, u64, u64) = (0, 3, 4);
+
+fn app_at_least(version: Option<&str>, min: (u64, u64, u64)) -> bool {
+    let Some(v) = version else { return false };
+    let mut it = v
+        .trim()
+        .split(['.', '-', '+'])
+        .map(|p| p.parse::<u64>().unwrap_or(0));
+    let got = (
+        it.next().unwrap_or(0),
+        it.next().unwrap_or(0),
+        it.next().unwrap_or(0),
+    );
+    got >= min
+}
+
+/// Older apps ignore the template, extra boxes and initials and would silently sign
+/// something different from what the user set up on the web.
+fn job_needs_new_app(job: &JobRow) -> bool {
+    let len = |raw: &Option<String>| {
+        raw.as_deref()
+            .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
+            .map_or(0, |v| v.len())
+    };
+    let custom_look = job
+        .template_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<pdfsign_core::StampTemplate>(s).ok())
+        .is_some_and(|t| t != pdfsign_core::StampTemplate::default());
+    len(&job.signatures_json) > 1
+        || len(&job.initials_json) > 0
+        || custom_look
+        || job.seal_image_key.is_some()
+        || job.signature_image_key.is_some()
 }
 
 pub async fn handshake(
@@ -249,6 +290,26 @@ pub async fn handshake(
             "JOB_EXPIRED",
             "Phiên ký đã hết hạn",
         ));
+    }
+    // Refuse before claiming, so the same link works after the user updates the app.
+    if job_needs_new_app(&job) && !app_at_least(body.app_version.as_deref(), MIN_APP_FOR_WEB_LOOK) {
+        // Old apps show a generic HTTP error: let the waiting web page explain instead.
+        sqlx::query("UPDATE signing_jobs SET last_error_code = 'APP_OUTDATED' WHERE id = $1")
+            .bind(&job.id)
+            .execute(&state.db)
+            .await?;
+        return Err(AppError::coded(
+            StatusCode::UPGRADE_REQUIRED,
+            "APP_OUTDATED",
+            "Cần cập nhật app PDFSign (0.3.4 trở lên) để ký với mẫu chữ ký, nhiều ô hoặc ký nháy. Tải bản mới ở trang chủ rồi bấm Ký lại.",
+        ));
+    }
+
+    if job.last_error_code.is_some() {
+        sqlx::query("UPDATE signing_jobs SET last_error_code = NULL WHERE id = $1")
+            .bind(&job.id)
+            .execute(&state.db)
+            .await?;
     }
 
     // Atomic first claim. Re-handshake is allowed while READY so PIN/network retries work
@@ -767,6 +828,7 @@ pub async fn status(
 
     Ok(Json(json!({
         "status": status,
+        "errorCode": job.last_error_code,
         "signer": signer,
         "signatureCount": count(&job.signatures_json).max(1),
         "initialsCount": count(&job.initials_json),
@@ -779,4 +841,18 @@ pub async fn status(
         "remainingSeconds": remaining_secs,
         "protocol": 1,
     })))
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn app_version_gate() {
+        assert!(!app_at_least(None, (0, 3, 4)));
+        assert!(!app_at_least(Some("0.3.3"), (0, 3, 4)));
+        assert!(app_at_least(Some("0.3.4"), (0, 3, 4)));
+        assert!(app_at_least(Some("0.4.0-beta"), (0, 3, 4)));
+        assert!(app_at_least(Some("1.0.0"), (0, 3, 4)));
+    }
 }

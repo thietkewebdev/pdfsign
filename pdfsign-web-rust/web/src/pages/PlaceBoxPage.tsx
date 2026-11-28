@@ -18,6 +18,7 @@ type Selection = { kind: "sig"; id: number } | { kind: "initials" } | null;
 type PageSize = { w: number; h: number };
 type JobStatus = {
   status: string;
+  errorCode?: string | null;
   signedDownloadUrl?: string | null;
   signer?: { cn?: string | null; org?: string | null; issuer?: string | null } | null;
   signatureCount?: number;
@@ -66,6 +67,7 @@ export default function PlaceBoxPage() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<JobStatus | null>(null);
   const [showAppHint, setShowAppHint] = useState(false);
+  const [appOutdated, setAppOutdated] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -298,6 +300,11 @@ export default function PlaceBoxPage() {
         toast.push("Đã ký xong", "ok");
         return;
       }
+      if (s.errorCode === "APP_OUTDATED") {
+        setPhase("edit");
+        setAppOutdated(true);
+        return;
+      }
       if (["READY", "CREATED", "IN_PROGRESS"].includes(s.status)) {
         window.setTimeout(() => void pollJob(jobId), 1500);
       } else {
@@ -314,6 +321,7 @@ export default function PlaceBoxPage() {
     setBusy(true);
     setError("");
     setShowAppHint(false);
+    setAppOutdated(false);
     pollStop.current = false;
     try {
       const ordered = [...boxes].sort((a, b) => b.page - a.page || a.id - b.id);
@@ -390,6 +398,17 @@ export default function PlaceBoxPage() {
       {error && (
         <div className="error" role="alert">
           {error}
+        </div>
+      )}
+      {appOutdated && (
+        <div className="notice notice-warn" role="alert">
+          <div>
+            <strong>App PDFSign trên máy bạn đã cũ.</strong> Bản này chưa hỗ trợ mẫu chữ ký, nhiều ô ký hoặc ký nháy. Tải
+            và cài bản mới (mất vài giây), rồi bấm Ký lại.
+          </div>
+          <a className="btn btn-primary btn-sm" href={WINDOWS_INSTALLER_URL}>
+            Tải PDFSign mới
+          </a>
         </div>
       )}
 

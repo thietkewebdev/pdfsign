@@ -33,6 +33,12 @@
 .seg-wrap { flex-wrap: wrap; }
 .ink-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 
+.notice {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border-radius: 10px;
+  margin: 0 0 14px; font-size: 14px; border: 1px solid var(--line);
+}
+.notice-warn { background: var(--warn-bg); border-color: #fde68a; color: #78350f; }
+
 /* Spinner */
 .spinner {
   width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.25); border-top-color: #fff;

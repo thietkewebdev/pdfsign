@@ -134,12 +134,23 @@ impl CloudJobSource {
         }
 
         let hs_url = format!("{api_base}/api/v1/signer/handshake");
-        let hs_body = json!({ "launchToken": link.launch_token }).to_string();
+        let hs_body = json!({
+            "launchToken": link.launch_token,
+            "appVersion": env!("CARGO_PKG_VERSION"),
+        })
+        .to_string();
         let mut hs_resp = agent
             .post(&hs_url)
             .header("Content-Type", "application/json")
             .send(hs_body)
-            .map_err(|e| AppError::Other(format!("handshake failed: {e}")))?;
+            .map_err(|e| match e {
+                // The server refuses jobs this app version would draw wrongly.
+                ureq::Error::StatusCode(426) => AppError::remote(
+                    "APP_OUTDATED",
+                    "Cần cập nhật app PDFSign lên bản mới để ký tài liệu này (mẫu chữ ký, nhiều ô hoặc ký nháy). Tải bản mới ở trang chủ rồi bấm Ký lại.",
+                ),
+                other => AppError::Other(format!("handshake failed: {other}")),
+            })?;
         let hs: Handshake = read_json(&mut hs_resp)?;
         let resolved = hs
             .api_base
