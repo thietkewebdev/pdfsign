@@ -112,3 +112,42 @@ export function formatRemaining(secs?: number | null): string {
   const m = Math.max(1, Math.floor(secs / 60));
   return `còn ${m} phút`;
 }
+
+const MAX_PDF_BYTES = 50 * 1024 * 1024;
+
+/** Upload a PDF with progress (fetch has no upload progress). Same errors as `api()`. */
+export function uploadPdf(
+  file: File,
+  onProgress?: (fraction: number) => void,
+): Promise<{ publicId: string; documentId: string; title: string }> {
+  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
+    return Promise.reject(new ApiError("Chỉ nhận file PDF", 400));
+  }
+  if (file.size > MAX_PDF_BYTES) {
+    return Promise.reject(new ApiError("PDF quá lớn (tối đa 50MB)", 413));
+  }
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("title", file.name);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/v1/documents");
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("X-Pdfsign-Fingerprint", deviceFingerprint());
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress?.(e.loaded / e.total);
+    };
+    xhr.onerror = () => reject(new ApiError("Mất kết nối khi tải lên", 0));
+    xhr.onload = () => {
+      let data: { error?: string; errorCode?: string } | null = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data as never);
+      else reject(new ApiError(data?.error || fallbackError(xhr.status), xhr.status, data?.errorCode));
+    };
+    xhr.send(fd);
+  });
+}

@@ -51,6 +51,7 @@ struct JobRow {
     signature_image_key: Option<String>,
     signatures_json: Option<String>,
     initials_json: Option<String>,
+    cert_meta_json: Option<String>,
     launch_jti: String,
     launch_used_at: Option<chrono::DateTime<chrono::Utc>>,
     idempotency_key: String,
@@ -746,8 +747,29 @@ pub async fn status(
     let file_expires = doc_exp.and_then(|r| r.0);
     let remaining_secs = file_expires.map(|e| (e - Utc::now()).num_seconds().max(0));
 
+    let count = |raw: &Option<String>| {
+        raw.as_deref()
+            .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
+            .map_or(0, |v| v.len())
+    };
+    // Who signed (from the verified completion), for the result screen.
+    let signer: Option<Value> = job
+        .cert_meta_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .map(|m| {
+            json!({
+                "cn": m.get("subjectCN"),
+                "org": m.get("subjectO"),
+                "issuer": m.get("issuerCN"),
+            })
+        });
+
     Ok(Json(json!({
         "status": status,
+        "signer": signer,
+        "signatureCount": count(&job.signatures_json).max(1),
+        "initialsCount": count(&job.initials_json),
         "expiresAt": job.expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         "completedAt": job.completed_at.map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
         "signedDownloadUrl": signed_download_url,

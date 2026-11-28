@@ -13,6 +13,7 @@ import PlaceBoxPage from "./pages/PlaceBoxPage";
 import JobPage from "./pages/JobPage";
 import VerifyPage from "./pages/VerifyPage";
 import SettingsPage from "./pages/SettingsPage";
+import TemplatesPage from "./pages/TemplatesPage";
 import AdminPage from "./pages/AdminPage";
 
 function Guard({
@@ -145,6 +146,18 @@ export default function App() {
                   <JobPage />
                 </div>
               </MarketingShell>
+            )
+          }
+        />
+        <Route
+          path="/templates"
+          element={
+            user ? (
+              <Guard user={user} onLogout={logout}>
+                <TemplatesPage />
+              </Guard>
+            ) : (
+              <Navigate to="/login" replace />
             )
           }
         />

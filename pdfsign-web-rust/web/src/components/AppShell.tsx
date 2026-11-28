@@ -5,6 +5,7 @@ import type { User } from "../api";
 const links = [
   { to: "/dashboard", label: "Tổng quan" },
   { to: "/documents", label: "Tài liệu" },
+  { to: "/templates", label: "Mẫu chữ ký" },
   { to: "/verify", label: "Xác minh" },
   { to: "/settings", label: "Cài đặt" },
 ];

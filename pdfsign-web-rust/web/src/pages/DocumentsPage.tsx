@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, Doc, documentStatusLabel, formatRemaining } from "../api";
+import { api, Doc, documentStatusLabel, formatRemaining, uploadPdf } from "../api";
 import { useToast } from "../toast";
 
 export default function DocumentsPage() {
@@ -11,6 +11,8 @@ export default function DocumentsPage() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<"all" | "today" | "week">("all");
   const [drag, setDrag] = useState(false);
+  const [pageDrag, setPageDrag] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const nav = useNavigate();
   const toast = useToast();
@@ -50,10 +52,8 @@ export default function DocumentsPage() {
     setBusy(true);
     setError("");
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("title", file.name);
-      const res = await api<{ publicId: string }>("/documents", { method: "POST", body: fd });
+      setProgress(0);
+      const res = await uploadPdf(file, setProgress);
       toast.push("Đã tải lên", "ok");
       nav(`/d/${res.publicId}`);
     } catch (e) {
@@ -62,8 +62,46 @@ export default function DocumentsPage() {
       toast.push(msg, "err");
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
+
+  const onFileRef = useRef(onFile);
+  onFileRef.current = onFile;
+
+  // Drop a PDF anywhere on the page.
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types || []).includes("Files");
+    const enter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth++;
+      setPageDrag(true);
+    };
+    const leave = () => {
+      depth = Math.max(0, depth - 1);
+      if (!depth) setPageDrag(false);
+    };
+    const over = (e: DragEvent) => hasFiles(e) && e.preventDefault();
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setPageDrag(false);
+      const f = e.dataTransfer?.files?.[0];
+      if (f) void onFileRef.current(f);
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
 
   return (
     <div>
@@ -78,7 +116,7 @@ export default function DocumentsPage() {
 
       <div className="toolbar">
         <button className="btn btn-primary" disabled={busy} onClick={() => inputRef.current?.click()}>
-          {busy ? "Đang tải…" : "Tải PDF lên"}
+          {busy ? `Đang tải… ${progress != null ? Math.round(progress * 100) + "%" : ""}` : "Tải PDF lên"}
         </button>
         <div className="search">
           <input
@@ -136,9 +174,21 @@ export default function DocumentsPage() {
           if (f) void onFile(f);
         }}
       >
-        <strong>Kéo PDF vào đây</strong>
-        <span className="muted">hoặc chọn file</span>
+        {progress != null ? (
+          <>
+            <strong>Đang tải lên… {Math.round(progress * 100)}%</strong>
+            <div className="progress" style={{ width: "min(320px, 100%)", margin: "10px auto 0" }}>
+              <i style={{ width: `${Math.round(progress * 100)}%` }} />
+            </div>
+          </>
+        ) : (
+          <>
+            <strong>Kéo PDF vào đây</strong>
+            <span className="muted">hoặc chọn file · tối đa 50MB</span>
+          </>
+        )}
       </div>
+      {pageDrag && <div className="drop-overlay">Thả PDF để tải lên và ký</div>}
 
       {error && <div className="error" role="alert">{error}</div>}
 

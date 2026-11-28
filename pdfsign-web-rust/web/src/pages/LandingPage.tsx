@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, ApiError, User } from "../api";
+import { api, ApiError, uploadPdf, User } from "../api";
 import {
   HOME,
   HOME_FACTS,
@@ -88,6 +88,7 @@ export default function LandingPage({
   onAuth: (u: User) => void;
 }) {
   const [phase, setPhase] = useState<Phase>("idle");
+  const [progress, setProgress] = useState<number | null>(null);
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState("");
   const [gateOpen, setGateOpen] = useState(false);
@@ -107,13 +108,8 @@ export default function LandingPage({
     setError("");
     setPhase("uploading");
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("title", file.name);
-      const res = await api<{ publicId: string; documentId: string; title: string }>(
-        "/documents",
-        { method: "POST", body: fd },
-      );
+      setProgress(0);
+      const res = await uploadPdf(file, setProgress);
       nav(`/d/${res.publicId}`);
     } catch (e) {
       setPhase("idle");
@@ -211,7 +207,12 @@ export default function LandingPage({
                   </button>
                 </>
               ) : (
-                <strong>Đang tải…</strong>
+                <div style={{ width: "100%" }}>
+                  <strong>Đang tải lên… {Math.round((progress ?? 0) * 100)}%</strong>
+                  <div className="progress">
+                    <i style={{ width: `${Math.round((progress ?? 0) * 100)}%` }} />
+                  </div>
+                </div>
               )}
             </div>
             {error && (
