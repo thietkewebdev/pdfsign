@@ -9,7 +9,7 @@
 /** Same-origin installer hosted from DOWNLOADS_DIR (see server `/downloads/*`). */
 export const WINDOWS_INSTALLER_URL = "/downloads/PDFSign-setup.exe";
 
-export const WINDOWS_APP_VERSION = "0.3.3";
+export const WINDOWS_APP_VERSION = "0.3.4";
 
 export const WINDOWS_INSTALL_GUIDE_URL = "/#tai-app";
 
@@ -48,7 +48,7 @@ export type HomeFacts = {
 export const HOME_FACTS: HomeFacts = {
   fileRetentionDays: 2,
   dataLocation: null,
-  // From CI NSIS artifact PDFSign_0.3.3_x64-setup.exe (8762061 bytes ≈ 8.4 MiB).
+  // From CI NSIS artifact PDFSign_0.3.4_x64-setup.exe (8798117 bytes ≈ 8.4 MiB).
   windowsAppSizeMb: 8.4,
   statsSignedFiles: null,
   statsCompanies: null,
