@@ -324,7 +324,9 @@ fn template_preview(
         org: "CÔNG TY TNHH MẪU".into(),
         issuer: "CA mẫu".into(),
         serial: "0123ABCD".into(),
-        date: now.format(&template.date_format).to_string(),
+        date: now
+            .format(pdfsign_core::appearance::safe_date_format(&template.date_format))
+            .to_string(),
         reason: "Phê duyệt".into(),
         location: "Hà Nội".into(),
     };

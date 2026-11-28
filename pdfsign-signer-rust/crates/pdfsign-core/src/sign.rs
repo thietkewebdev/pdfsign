@@ -1,7 +1,9 @@
 //! Incremental-update PDF signing: append signature field + appearance, reserve /Contents,
 //! compute the ByteRange digest, embed the CMS. Prior bytes (and prior signatures) are untouched.
 
-use crate::appearance::{build_appearance, AppearanceOptions, ObjAlloc, StampValues};
+use crate::appearance::{
+    build_appearance, safe_date_format, AppearanceOptions, ObjAlloc, StampValues,
+};
 use crate::cades::{build_cades_detached, RawSigner, Timestamper};
 use crate::certinfo::summarize;
 use crate::error::{Error, Result};
@@ -492,7 +494,7 @@ pub fn prepare(input: &[u8], opts: &SignOptions) -> Result<PreparedPdf> {
         name: opts.appearance.signer_name.clone().unwrap_or_default(),
         date: opts.appearance.time_text.clone().unwrap_or_else(|| {
             signing_time
-                .format(&opts.appearance.template.date_format)
+                .format(safe_date_format(&opts.appearance.template.date_format))
                 .to_string()
         }),
         reason: opts.reason.clone().unwrap_or_default(),
@@ -565,7 +567,7 @@ pub fn prepare(input: &[u8], opts: &SignOptions) -> Result<PreparedPdf> {
         let initials_values = StampValues {
             date: opts.appearance.time_text.clone().unwrap_or_else(|| {
                 signing_time
-                    .format(&initials_look.template.date_format)
+                    .format(safe_date_format(&initials_look.template.date_format))
                     .to_string()
             }),
             ..values.clone()

@@ -38,6 +38,23 @@ pub struct AppearanceOptions {
     pub font: Option<Vec<u8>>,
 }
 
+/// Default `{date}` format, also used when a template's format is invalid.
+pub const DEFAULT_DATE_FORMAT: &str = "%d/%m/%Y %H:%M:%S";
+
+/// `fmt` when it is a valid strftime string, else [`DEFAULT_DATE_FORMAT`]. Templates can come
+/// from the web; chrono panics while formatting an invalid string, so never format unchecked.
+pub fn safe_date_format(fmt: &str) -> &str {
+    use chrono::format::{Item, StrftimeItems};
+    let ok = !fmt.is_empty()
+        && fmt.len() <= 64
+        && StrftimeItems::new(fmt).all(|i| !matches!(i, Item::Error));
+    if ok {
+        fmt
+    } else {
+        DEFAULT_DATE_FORMAT
+    }
+}
+
 impl AppearanceOptions {
     /// Appearance for initials ("ký nháy") boxes: the handwritten signature (else the seal)
     /// filling the box with no text, or [`StampTemplate::initials`] text when there is no image.
@@ -234,7 +251,7 @@ impl Default for StampTemplate {
             accent_color: "#ef3b62".into(),
             text_color: "#4b5563".into(),
             font_size: None,
-            date_format: "%d/%m/%Y %H:%M:%S".into(),
+            date_format: DEFAULT_DATE_FORMAT.into(),
             seal_image: None,
             signature_image: None,
         }
@@ -879,6 +896,20 @@ fn to_unicode_cmap(map: &BTreeMap<u16, char>) -> Vec<u8> {
     }
     s.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
     s.into_bytes()
+}
+
+#[cfg(test)]
+mod date_format_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_formats_fall_back() {
+        assert_eq!(safe_date_format("%d/%m/%Y"), "%d/%m/%Y");
+        assert_eq!(safe_date_format("%Q bad"), DEFAULT_DATE_FORMAT);
+        assert_eq!(safe_date_format(""), DEFAULT_DATE_FORMAT);
+        // The fallback itself must format without panicking.
+        let _ = chrono::Utc::now().format(safe_date_format("%")).to_string();
+    }
 }
 
 #[cfg(test)]
