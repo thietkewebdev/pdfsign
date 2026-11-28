@@ -145,6 +145,10 @@ struct SignArgs {
     /// bottom-left origin). Repeat for several signatures on the same file.
     #[arg(long = "box", value_parser = parse_box)]
     boxes: Vec<Placement>,
+    /// Initials box ("ký nháy") PAGE:x,y,w,h shown by the first signature on another page.
+    /// Repeat for several pages; adds no extra signature.
+    #[arg(long = "initial", value_name = "INITIALS", value_parser = parse_box)]
+    initials: Vec<Placement>,
     /// Invisible signature (no box).
     #[arg(long, conflicts_with = "boxes")]
     invisible: bool,
@@ -489,6 +493,7 @@ fn cmd_sign(a: SignArgs) -> Result<()> {
             },
         },
         placements,
+        initials: a.initials.clone(),
         level: a.level,
         tsa_url: a.tsa.clone(),
         reason: a.reason.clone(),

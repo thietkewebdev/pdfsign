@@ -105,6 +105,9 @@ pub struct SignOptions {
     pub cert_values: StampValues,
     /// Bytes reserved for the CMS blob. Default: 2 KiB + 2x embedded certs, +12 KiB with a timestamp.
     pub contents_reserve: Option<usize>,
+    /// Extra widgets of the same signature ("ký nháy"): one signature, shown on several pages,
+    /// drawn with [`StampTemplate::initials`]. Ignored for invisible signatures / timestamps.
+    pub initials: Vec<(PageSpec, RectPct)>,
 }
 
 impl Default for SignOptions {
@@ -122,6 +125,7 @@ impl Default for SignOptions {
             kind: SignatureKind::Signature,
             cert_values: StampValues::default(),
             contents_reserve: None,
+            initials: Vec::new(),
         }
     }
 }
@@ -362,6 +366,42 @@ fn collect_field_names(doc: &Document, field: &Object, out: &mut BTreeSet<String
     }
 }
 
+/// Append `annot` to the page's /Annots, reusing a page or array already modified in this update
+/// (several widgets can land on one page).
+fn add_annot(
+    doc: &Document,
+    modified: &mut BTreeMap<ObjectId, Object>,
+    page_id: ObjectId,
+    annot: ObjectId,
+) -> Result<()> {
+    let mut page = match modified.get(&page_id) {
+        Some(Object::Dictionary(d)) => d.clone(),
+        _ => doc.get_dictionary(page_id)?.clone(),
+    };
+    match page.get(b"Annots") {
+        Ok(Object::Reference(id)) => {
+            let id = *id;
+            let mut arr = match modified.get(&id) {
+                Some(Object::Array(a)) => a.clone(),
+                _ => doc.get_object(id)?.as_array()?.clone(),
+            };
+            arr.push(Object::Reference(annot));
+            modified.insert(id, Object::Array(arr));
+        }
+        Ok(Object::Array(a)) => {
+            let mut arr = a.clone();
+            arr.push(Object::Reference(annot));
+            page.set("Annots", Object::Array(arr));
+            modified.insert(page_id, Object::Dictionary(page));
+        }
+        _ => {
+            page.set("Annots", Object::Array(vec![Object::Reference(annot)]));
+            modified.insert(page_id, Object::Dictionary(page));
+        }
+    }
+    Ok(())
+}
+
 /// Append the signature field, widget and placeholder. Pure function of input + options.
 pub fn prepare(input: &[u8], opts: &SignOptions) -> Result<PreparedPdf> {
     let doc = Document::load_mem(input)?;
@@ -376,12 +416,15 @@ pub fn prepare(input: &[u8], opts: &SignOptions) -> Result<PreparedPdf> {
     if pages.is_empty() {
         return Err(Error::Unsupported("document has no pages".into()));
     }
-    let page_id = match opts.page {
-        PageSpec::Last => *pages.values().last().expect("non-empty"),
-        PageSpec::Number(n) => *pages.get(&n).ok_or_else(|| {
-            Error::Placement(format!("page {n} out of range (1..{})", pages.len()))
-        })?,
+    let resolve_page = |spec: &PageSpec| -> Result<ObjectId> {
+        match spec {
+            PageSpec::Last => Ok(*pages.values().last().expect("non-empty")),
+            PageSpec::Number(n) => pages.get(n).copied().ok_or_else(|| {
+                Error::Placement(format!("page {n} out of range (1..{})", pages.len()))
+            }),
+        }
     };
+    let page_id = resolve_page(&opts.page)?;
 
     let root_id = doc
         .trailer
@@ -438,44 +481,53 @@ pub fn prepare(input: &[u8], opts: &SignOptions) -> Result<PreparedPdf> {
 
     let sig_id = alloc.reserve();
     let widget_id = alloc.reserve();
+    let visible = !(opts.invisible
+        || opts.kind == SignatureKind::DocTimeStamp
+        || disp_w < 1.0
+        || disp_h < 1.0);
+    // With initials the field becomes a parent of several widgets (one per box).
+    let multi = visible && !opts.initials.is_empty();
+    let field_id = if multi { alloc.reserve() } else { widget_id };
+    let values = StampValues {
+        name: opts.appearance.signer_name.clone().unwrap_or_default(),
+        date: opts.appearance.time_text.clone().unwrap_or_else(|| {
+            signing_time
+                .format(&opts.appearance.template.date_format)
+                .to_string()
+        }),
+        reason: opts.reason.clone().unwrap_or_default(),
+        location: opts.location.clone().unwrap_or_default(),
+        ..opts.cert_values.clone()
+    };
 
-    let mut widget = Dictionary::new();
-    widget.set("Type", Object::Name(b"Annot".to_vec()));
-    widget.set("Subtype", Object::Name(b"Widget".to_vec()));
-    widget.set("FT", Object::Name(b"Sig".to_vec()));
-    widget.set("T", text_string(&field_name));
-    widget.set("V", Object::Reference(sig_id));
-    widget.set("F", Object::Integer(132));
-    widget.set("P", Object::Reference(page_id));
-    if opts.invisible || opts.kind == SignatureKind::DocTimeStamp || disp_w < 1.0 || disp_h < 1.0 {
-        widget.set(
-            "Rect",
-            Object::Array(vec![0.into(), 0.into(), 0.into(), 0.into()]),
-        );
-    } else {
-        let values = StampValues {
-            name: opts.appearance.signer_name.clone().unwrap_or_default(),
-            date: opts.appearance.time_text.clone().unwrap_or_else(|| {
-                signing_time
-                    .format(&opts.appearance.template.date_format)
-                    .to_string()
-            }),
-            reason: opts.reason.clone().unwrap_or_default(),
-            location: opts.location.clone().unwrap_or_default(),
-            ..opts.cert_values.clone()
-        };
-        let ap_id = build_appearance(
-            &mut alloc,
-            disp_w,
-            disp_h,
-            geom.rotation,
-            &values,
-            &opts.appearance,
-        )?;
-        widget.set(
+    let new_widget = |page: ObjectId| {
+        let mut w = Dictionary::new();
+        w.set("Type", Object::Name(b"Annot".to_vec()));
+        w.set("Subtype", Object::Name(b"Widget".to_vec()));
+        w.set("F", Object::Integer(132));
+        w.set("P", Object::Reference(page));
+        if multi {
+            w.set("Parent", Object::Reference(field_id));
+        } else {
+            w.set("FT", Object::Name(b"Sig".to_vec()));
+            w.set("T", text_string(&field_name));
+            w.set("V", Object::Reference(sig_id));
+        }
+        w
+    };
+    let set_appearance = |w: &mut Dictionary,
+                          alloc: &mut ObjAlloc,
+                          rect: (f64, f64, f64, f64),
+                          size: (f64, f64),
+                          rotation: i64,
+                          appearance: &AppearanceOptions,
+                          values: &StampValues|
+     -> Result<()> {
+        let ap_id = build_appearance(alloc, size.0, size.1, rotation, values, appearance)?;
+        w.set(
             "Rect",
             Object::Array(
-                [llx, lly, urx, ury]
+                [rect.0, rect.1, rect.2, rect.3]
                     .iter()
                     .map(|v| Object::Real(*v as f32))
                     .collect(),
@@ -483,30 +535,73 @@ pub fn prepare(input: &[u8], opts: &SignOptions) -> Result<PreparedPdf> {
         );
         let mut ap = Dictionary::new();
         ap.set("N", Object::Reference(ap_id));
-        widget.set("AP", Object::Dictionary(ap));
+        w.set("AP", Object::Dictionary(ap));
+        Ok(())
+    };
+
+    let mut widget = new_widget(page_id);
+    if visible {
+        set_appearance(
+            &mut widget,
+            &mut alloc,
+            (llx, lly, urx, ury),
+            (disp_w, disp_h),
+            geom.rotation,
+            &opts.appearance,
+            &values,
+        )?;
+    } else {
+        widget.set(
+            "Rect",
+            Object::Array(vec![0.into(), 0.into(), 0.into(), 0.into()]),
+        );
     }
     alloc.put(widget_id, Object::Dictionary(widget));
+    add_annot(&doc, &mut modified, page_id, widget_id)?;
 
-    let mut page = doc.get_dictionary(page_id)?.clone();
-    match page.get(b"Annots") {
-        Ok(Object::Reference(id)) => {
-            let mut arr = doc.get_object(*id)?.as_array()?.clone();
-            arr.push(Object::Reference(widget_id));
-            modified.insert(*id, Object::Array(arr));
+    if multi {
+        let initials_look = opts.appearance.initials();
+        // Initials use their own short date format unless the caller fixed the time text.
+        let initials_values = StampValues {
+            date: opts.appearance.time_text.clone().unwrap_or_else(|| {
+                signing_time
+                    .format(&initials_look.template.date_format)
+                    .to_string()
+            }),
+            ..values.clone()
+        };
+        let mut kids = vec![Object::Reference(widget_id)];
+        for (spec, rect) in &opts.initials {
+            let pid = resolve_page(spec)?;
+            let g = page_geometry(&doc, pid);
+            let (x1, y1, x2, y2, w, h) = box_from_pct(g, *rect);
+            if w < 1.0 || h < 1.0 {
+                continue;
+            }
+            let id = alloc.reserve();
+            let mut iw = new_widget(pid);
+            set_appearance(
+                &mut iw,
+                &mut alloc,
+                (x1, y1, x2, y2),
+                (w, h),
+                g.rotation,
+                &initials_look,
+                &initials_values,
+            )?;
+            alloc.put(id, Object::Dictionary(iw));
+            add_annot(&doc, &mut modified, pid, id)?;
+            kids.push(Object::Reference(id));
         }
-        Ok(Object::Array(a)) => {
-            let mut arr = a.clone();
-            arr.push(Object::Reference(widget_id));
-            page.set("Annots", Object::Array(arr));
-            modified.insert(page_id, Object::Dictionary(page));
-        }
-        _ => {
-            page.set("Annots", Object::Array(vec![Object::Reference(widget_id)]));
-            modified.insert(page_id, Object::Dictionary(page));
-        }
+        let mut field = Dictionary::new();
+        field.set("FT", Object::Name(b"Sig".to_vec()));
+        field.set("T", text_string(&field_name));
+        field.set("V", Object::Reference(sig_id));
+        field.set("Kids", Object::Array(kids));
+        alloc.put(field_id, Object::Dictionary(field));
     }
 
-    fields.push(Object::Reference(widget_id));
+    fields.push(Object::Reference(field_id));
     match fields_array_id {
         Some(id) => {
             modified.insert(id, Object::Array(fields));

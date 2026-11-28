@@ -4,7 +4,9 @@
 use crate::jobs::{sign_bytes, Placement, SignJob};
 use crate::{AppError, Result};
 use pdfsign_core::ltv::Http;
-use pdfsign_core::{AppearanceOptions, CertSummary, PadesLevel, RawSigner, Timestamper};
+use pdfsign_core::{
+    AppearanceOptions, CertSummary, PadesLevel, RawSigner, StampTemplate, Timestamper,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::io::Read;
@@ -13,11 +15,20 @@ use std::time::Duration;
 pub struct RemoteDocument {
     pub title: String,
     pub pdf: Vec<u8>,
-    pub placement: Placement,
+    /// One signature per box (first = main signature).
+    pub placements: Vec<Placement>,
+    /// Initials boxes shown by the main signature on other pages.
+    pub initials: Vec<Placement>,
     pub template_id: Option<String>,
+    /// Signature look chosen on the web. `None` (older servers) = use the local template.
+    pub template: Option<StampTemplate>,
     pub seal_image: Option<Vec<u8>>,
+    pub signature_image: Option<Vec<u8>>,
     pub idempotency_key: String,
 }
+
+/// Images are tiny PNG/JPEG stamps; anything larger is refused.
+const MAX_IMAGE_BYTES: u64 = 2 * 1024 * 1024;
 
 pub trait RemoteJobSource {
     fn fetch(&mut self) -> Result<RemoteDocument>;
@@ -144,6 +155,32 @@ impl CloudJobSource {
         })
     }
 
+    /// Download a stamp image from the configured API host only, size-capped.
+    fn download_image(&self, url: Option<&str>, what: &str) -> Result<Option<Vec<u8>>> {
+        let Some(url) = url else { return Ok(None) };
+        if !same_api_host(&self.api_base, url) {
+            return Err(AppError::remote(
+                "INVALID_DOWNLOAD",
+                "ảnh mẫu chữ ký không thuộc máy chủ API đã cấu hình",
+            ));
+        }
+        let mut r = self
+            .agent
+            .get(url)
+            .call()
+            .map_err(|e| AppError::Other(format!("{what} download: {e}")))?;
+        let mut buf = Vec::new();
+        r.body_mut()
+            .as_reader()
+            .take(MAX_IMAGE_BYTES + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| AppError::Other(format!("{what} read: {e}")))?;
+        if buf.len() as u64 > MAX_IMAGE_BYTES {
+            return Err(AppError::Other(format!("{what} image too large")));
+        }
+        Ok(Some(buf))
+    }
+
     fn auth(&self) -> String {
         format!("Bearer {}", self.access_token)
     }
@@ -184,40 +221,31 @@ impl RemoteJobSource for CloudJobSource {
             return Err(AppError::remote("FILE_TOO_LARGE", "PDF vượt quá 25MB"));
         }
 
-        let seal_image = match job.seal_image_url.as_ref() {
-            Some(u) => {
-                let mut r = self
-                    .agent
-                    .get(u)
-                    .call()
-                    .map_err(|e| AppError::Other(format!("seal download: {e}")))?;
-                let mut buf = Vec::new();
-                r.body_mut()
-                    .as_reader()
-                    .read_to_end(&mut buf)
-                    .map_err(|e| AppError::Other(format!("seal read: {e}")))?;
-                Some(buf)
-            }
-            None => None,
-        };
+        let seal_image = self.download_image(job.seal_image_url.as_deref(), "seal")?;
+        let signature_image =
+            self.download_image(job.signature_image_url.as_deref(), "signature")?;
 
-        let page = match &job.placement.page {
-            PageValue::Last(_) => 0,
-            PageValue::Num(n) => *n,
+        let signatures: Vec<Placement> = if job.signatures.is_empty() {
+            vec![job.placement.to_placement()]
+        } else {
+            job.signatures
+                .iter()
+                .map(PlacementDto::to_placement)
+                .collect()
         };
-        let r = &job.placement.rect_pct;
         Ok(RemoteDocument {
             title: job.document.title.unwrap_or_default(),
             pdf,
-            placement: Placement {
-                page,
-                x: r.x,
-                y: r.y,
-                w: r.w,
-                h: r.h,
-            },
+            placements: signatures,
+            initials: job
+                .initials
+                .iter()
+                .map(PlacementDto::to_placement)
+                .collect(),
             template_id: job.template_id,
+            template: job.template,
             seal_image,
+            signature_image,
             idempotency_key: job.idempotency_key,
         })
     }
@@ -318,15 +346,26 @@ pub fn run_remote_job_with_api(
     let mut src = CloudJobSource::from_deep_link_with_default(deep_link, default_api)?;
     let doc = src.fetch()?;
     let mut appearance = appearance.clone();
-    if let Some(seal) = doc.seal_image {
-        appearance.image = Some(seal);
+    match doc.template {
+        // The web defines the whole look: its images replace the local ones, even when absent.
+        Some(t) => {
+            appearance.template = t;
+            appearance.image = doc.seal_image;
+            appearance.signature_image = doc.signature_image;
+        }
+        None => {
+            if let Some(seal) = doc.seal_image {
+                appearance.image = Some(seal);
+            }
+        }
     }
     let job = SignJob {
         inputs: vec![],
         output: crate::jobs::OutputSpec::File {
             path: "remote.pdf".into(),
         },
-        placements: vec![doc.placement],
+        placements: doc.placements,
+        initials: doc.initials,
         level,
         tsa_url: None,
         reason: None,
@@ -447,10 +486,17 @@ struct Handshake {
 struct JobPayload {
     job_id: String,
     document: DocMeta,
+    /// Legacy single box (always sent; equals `signatures[0]` on newer servers).
     placement: PlacementDto,
+    #[serde(default)]
+    signatures: Vec<PlacementDto>,
+    #[serde(default)]
+    initials: Vec<PlacementDto>,
     download_url: String,
     seal_image_url: Option<String>,
+    signature_image_url: Option<String>,
     template_id: Option<String>,
+    template: Option<StampTemplate>,
     idempotency_key: String,
 }
 
@@ -464,6 +510,22 @@ struct DocMeta {
 struct PlacementDto {
     page: PageValue,
     rect_pct: RectDto,
+}
+
+impl PlacementDto {
+    fn to_placement(&self) -> Placement {
+        let r = &self.rect_pct;
+        Placement {
+            page: match &self.page {
+                PageValue::Last(_) => 0,
+                PageValue::Num(n) => *n,
+            },
+            x: r.x,
+            y: r.y,
+            w: r.w,
+            h: r.h,
+        }
+    }
 }
 
 #[derive(Deserialize)]

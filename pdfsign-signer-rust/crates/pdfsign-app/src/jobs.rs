@@ -62,6 +62,10 @@ pub struct SignJob {
     pub output: OutputSpec,
     /// Empty = one invisible signature.
     pub placements: Vec<Placement>,
+    /// Initials boxes ("ký nháy") shown by the first signature on other pages; no extra
+    /// signatures are created.
+    #[serde(default)]
+    pub initials: Vec<Placement>,
     pub level: PadesLevel,
     pub tsa_url: Option<String>,
     pub reason: Option<String>,
@@ -150,10 +154,19 @@ pub fn sign_bytes(
         )?;
         added = 1;
     }
-    for p in &job.placements {
+    for (i, p) in job.placements.iter().enumerate() {
+        let initials = if i == 0 {
+            job.initials
+                .iter()
+                .map(|q| (q.page_spec(), q.rect()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let opts = SignOptions {
             page: p.page_spec(),
             rect: p.rect(),
+            initials,
             ..base.clone()
         };
         pdf = sign_pdf(&pdf, &opts, signer, sig_tsa)?;

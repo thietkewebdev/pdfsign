@@ -38,6 +38,26 @@ pub struct AppearanceOptions {
     pub font: Option<Vec<u8>>,
 }
 
+impl AppearanceOptions {
+    /// Appearance for initials ("ký nháy") boxes: the handwritten signature (else the seal)
+    /// filling the box with no text, or [`StampTemplate::initials`] text when there is no image.
+    pub fn initials(&self) -> AppearanceOptions {
+        let image = self.signature_image.clone().or_else(|| self.image.clone());
+        let mut template = self.template.initials();
+        if image.is_some() {
+            template.layout = StampLayout::ImageBackground;
+            template.lines = Vec::new();
+            template.show_border = false;
+        }
+        AppearanceOptions {
+            template,
+            image: None,
+            signature_image: image,
+            ..self.clone()
+        }
+    }
+}
+
 /// Allocates object ids for new objects appended in the incremental update.
 pub struct ObjAlloc {
     pub next_id: u32,
@@ -222,6 +242,25 @@ impl Default for StampTemplate {
 }
 
 impl StampTemplate {
+    /// Compact look for initials ("ký nháy") boxes, derived from this template: small boxes
+    /// cannot hold the full text, so show only the handwritten signature (else the seal) or,
+    /// without images, a short "signed" line with the date. Images are passed separately in
+    /// [`AppearanceOptions`]; the background layout simply fills the box with them.
+    pub fn initials(&self) -> StampTemplate {
+        StampTemplate {
+            id: format!("{}-initials", self.id),
+            name: format!("{} (ký nháy)", self.name),
+            lines: vec!["Đã ký số".into(), "{date}".into()],
+            layout: StampLayout::TextOnly,
+            align: TextAlign::Center,
+            show_border: self.show_border,
+            show_check_icon: false,
+            font_size: None,
+            date_format: "%d/%m/%Y".into(),
+            ..self.clone()
+        }
+    }
+
     /// Built-in presets offered to new users.
     pub fn presets() -> Vec<StampTemplate> {
         vec![
