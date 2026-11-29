@@ -10,9 +10,12 @@ const INKS = [
 export default function SignaturePad({
   onSave,
   onCancel,
+  inline = false,
 }: {
   onSave: (png: Blob) => void;
   onCancel: () => void;
+  /** Render just the pad (inside another dialog) instead of its own modal. */
+  inline?: boolean;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [ink, setInk] = useState(INKS[0].value);
@@ -74,9 +77,8 @@ export default function SignaturePad({
     onSave(await canvasToPng(trimCanvas(ref.current!, 8)));
   }
 
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Vẽ chữ ký tay">
-      <div className="card card-pad modal" style={{ width: "min(620px, 100%)" }}>
+  const pad = (
+    <>
         <div className="panel-title">
           <h2 className="h3">Vẽ chữ ký tay</h2>
           <div className="seg">
@@ -107,6 +109,13 @@ export default function SignaturePad({
             Dùng chữ ký này
           </button>
         </div>
+    </>
+  );
+  if (inline) return <div className="sig-pad-inline">{pad}</div>;
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Vẽ chữ ký tay">
+      <div className="card card-pad modal" style={{ width: "min(620px, 100%)" }}>
+        {pad}
       </div>
     </div>
   );

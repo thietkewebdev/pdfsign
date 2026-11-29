@@ -26,6 +26,8 @@ pub struct Config {
     pub admin_token: Option<String>,
     /// Comma-separated CORS origins. Empty → derive from public_url + localhost.
     pub cors_origins: Vec<String>,
+    /// Canonical public host (indexable by search engines). Other hosts get noindex.
+    pub site_host: String,
 }
 
 impl Config {
@@ -115,6 +117,11 @@ impl Config {
                 .unwrap_or(5),
             admin_token: env::var("ADMIN_TOKEN").ok().filter(|s| !s.is_empty()),
             cors_origins,
+            site_host: env::var("SITE_HOST")
+                .ok()
+                .map(|s| s.trim().trim_end_matches('.').to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "pdfsign.vn".into()),
         }
     }
 

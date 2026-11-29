@@ -4,6 +4,7 @@
 !/downloads/README.md
 /web/node_modules/
 /web/dist/
+/web/dist-ssr/
 /web/screenshot.mjs
 .env
 *.log

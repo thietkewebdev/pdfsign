@@ -5,28 +5,18 @@ pub mod documents;
 pub mod guest;
 pub mod health;
 pub mod jobs;
+pub mod site;
 pub mod storage;
 pub mod templates;
 pub mod uploads;
 pub mod verify;
 
 use crate::state::AppState;
-use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
 use axum::Router;
-use tower_http::services::{ServeDir, ServeFile};
-
-async fn spa_index(state: axum::extract::State<AppState>) -> impl IntoResponse {
-    let index = state.cfg.web_dist.join("index.html");
-    match tokio::fs::read(&index).await {
-        Ok(bytes) => (
-            [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
-            bytes,
-        )
-            .into_response(),
-        Err(_) => axum::http::StatusCode::NOT_FOUND.into_response(),
-    }
-}
+use tower::ServiceBuilder;
+use tower_http::services::ServeDir;
+use tower_http::set_header::SetResponseHeaderLayer;
 
 pub fn router(state: AppState) -> Router {
     let v1 = Router::new()
@@ -67,18 +57,27 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/users/{user_id}/plan", post(admin::set_user_plan))
         .route("/storage/{*key}", get(storage::get_file));
 
-    let static_dir = state.cfg.web_dist.clone();
-    let index = static_dir.join("index.html");
-    let assets = static_dir.join("assets");
+    let assets = state.cfg.web_dist.join("assets");
     // Public installer / static downloads — not under STORAGE_DIR (no HMAC).
     let downloads = ServeDir::new(state.cfg.downloads_dir.clone());
+    // Hashed file names: safe to cache forever.
+    let assets = ServiceBuilder::new()
+        .layer(SetResponseHeaderLayer::if_not_present(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("public, max-age=31536000, immutable"),
+        ))
+        .service(ServeDir::new(assets));
 
     Router::new()
         .nest("/api/v1", v1)
         .route("/api/health", get(health::health))
+        .route("/robots.txt", get(site::robots))
         .nest_service("/downloads", downloads)
-        .nest_service("/assets", ServeDir::new(assets))
-        .route_service("/", ServeFile::new(index))
-        .fallback(get(spa_index))
+        .nest_service("/assets", assets)
+        .fallback(get(site::page))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            site::site_layer,
+        ))
         .with_state(state)
 }

@@ -11,7 +11,7 @@ export const WINDOWS_INSTALLER_URL = "/downloads/PDFSign-setup.exe";
 
 export const WINDOWS_APP_VERSION = "0.3.4";
 
-export const WINDOWS_INSTALL_GUIDE_URL = "/#tai-app";
+export const WINDOWS_INSTALL_GUIDE_URL = "/signer";
 
 export type HomeFacts = {
   /** e.g. 7 — "File tự xóa sau 7 ngày" */
@@ -71,11 +71,11 @@ export const HOME = {
     email: "info@pdfsign.vn",
   },
   nav: [
-    { href: "/#cach-hoat-dong", label: "Cách hoạt động" },
-    { href: "/#tinh-nang", label: "Tính năng" },
-    { href: "/#bao-mat", label: "Bảo mật" },
-    { href: "/#bang-gia", label: "Bảng giá" },
-    { href: "/#faq", label: "Hỏi đáp" },
+    { href: "/sign-pdf", label: "Ký PDF online" },
+    { href: "/#why-pdfsign", label: "Tính năng" },
+    { href: "/#pricing", label: "Bảng giá" },
+    { href: "/blog", label: "Hướng dẫn" },
+    { href: "/signer", label: "Tải phần mềm" },
   ],
   hero: {
     badge: "Dùng được với token Viettel-CA, VNPT-CA, BKAV-CA, FastCA",
@@ -239,24 +239,26 @@ export const HOME = {
     secondary: "Gọi tư vấn",
   },
   footer: {
-    tagline: "Ký số file PDF bằng USB token ngay trên trình duyệt. Một sản phẩm của Digitech.",
+    tagline: "Ký số PDF online bằng USB Token, chuẩn PAdES, mở bằng Adobe vẫn báo hợp lệ. Một sản phẩm của Digitech.",
     product: [
-      { href: "/#cach-hoat-dong", label: "Cách hoạt động" },
-      { href: "/#tinh-nang", label: "Tính năng" },
-      { href: "/#bang-gia", label: "Bảng giá" },
-      { href: "/#tai-app", label: "Tải app Windows" },
+      { href: "/#upload", label: "Ký số PDF bằng USB Token" },
+      { href: "/sign-pdf", label: "Ký PDF online (miễn phí)" },
+      { href: "/verify", label: "Xác minh chữ ký" },
+      { href: "/#pricing", label: "Bảng giá" },
+    ],
+    software: [
+      { href: "/signer", label: "Tải phần mềm ký online" },
+      { href: "/offline", label: "Phần mềm ký offline" },
     ],
     support: [
-      { href: "/#tai-app", label: "Hướng dẫn cài đặt" },
-      { href: "/verify", label: "Xác minh file" },
-      { href: "/#faq", label: "Câu hỏi thường gặp" },
-      { href: "mailto:info@pdfsign.vn", label: "Liên hệ" },
+      { href: "/faq", label: "Câu hỏi thường gặp" },
+      { href: "/blog", label: "Blog & hướng dẫn" },
+      { href: "mailto:info@pdfsign.vn", label: "info@pdfsign.vn" },
       { href: "https://zalo.me/0984056777", label: "Zalo 0984.056.777" },
     ],
     legal: [
-      { href: "#", label: "Điều khoản sử dụng" },
-      { href: "#", label: "Chính sách bảo mật" },
-      { href: "#", label: "Chính sách hoàn tiền" },
+      { href: "/terms", label: "Điều khoản sử dụng" },
+      { href: "/privacy", label: "Chính sách bảo mật" },
     ],
   },
 } as const;

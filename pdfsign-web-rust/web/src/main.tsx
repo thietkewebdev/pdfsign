@@ -1,15 +1,21 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
-import App from "./App";
+// Base styles first, so page styles imported by components can override them.
 import "./styles.css";
 import "./sign.css";
 import "./dashboard.css";
+import App from "./App";
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root")!;
+const tree = (
   <React.StrictMode>
     <BrowserRouter>
       <App />
     </BrowserRouter>
-  </React.StrictMode>,
+  </React.StrictMode>
 );
+
+// Public pages ship prerendered HTML (SEO); hydrate them instead of re-rendering.
+if (root.hasChildNodes()) ReactDOM.hydrateRoot(root, tree);
+else ReactDOM.createRoot(root).render(tree);

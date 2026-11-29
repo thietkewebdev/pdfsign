@@ -119,6 +119,7 @@ const MAX_PDF_BYTES = 50 * 1024 * 1024;
 export function uploadPdf(
   file: File,
   onProgress?: (fraction: number) => void,
+  signal?: AbortSignal,
 ): Promise<{ publicId: string; documentId: string; title: string }> {
   if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
     return Promise.reject(new ApiError("Chỉ nhận file PDF", 400));
@@ -138,6 +139,8 @@ export function uploadPdf(
       if (e.lengthComputable) onProgress?.(e.loaded / e.total);
     };
     xhr.onerror = () => reject(new ApiError("Mất kết nối khi tải lên", 0));
+    xhr.onabort = () => reject(new ApiError("Đã hủy tải lên", 0, "ABORTED"));
+    signal?.addEventListener("abort", () => xhr.abort(), { once: true });
     xhr.onload = () => {
       let data: { error?: string; errorCode?: string } | null = null;
       try {

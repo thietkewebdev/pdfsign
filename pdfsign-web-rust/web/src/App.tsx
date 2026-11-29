@@ -1,5 +1,5 @@
-import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { api, User } from "./api";
 import { ToastProvider } from "./toast";
 import AppShell from "./components/AppShell";
@@ -7,14 +7,47 @@ import MarketingShell from "./components/MarketingShell";
 import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
-import DashboardPage from "./pages/DashboardPage";
-import DocumentsPage from "./pages/DocumentsPage";
-import PlaceBoxPage from "./pages/PlaceBoxPage";
-import JobPage from "./pages/JobPage";
 import VerifyPage from "./pages/VerifyPage";
-import SettingsPage from "./pages/SettingsPage";
-import TemplatesPage from "./pages/TemplatesPage";
-import AdminPage from "./pages/AdminPage";
+import FaqPage from "./pages/public/FaqPage";
+import BlogIndexPage from "./pages/public/BlogIndexPage";
+import BlogPostPage from "./pages/public/BlogPostPage";
+import SignerPage from "./pages/public/SignerPage";
+import OfflinePage from "./pages/public/OfflinePage";
+import { PrivacyPage, TermsPage } from "./pages/public/LegalPages";
+import SignPdfPage from "./pages/public/SignPdfPage";
+import NotFoundPage from "./pages/public/NotFoundPage";
+import { APP_META, metaFor, NOT_FOUND_META } from "./seo/site";
+
+// App pages load on demand: keeps the public pages light and SSR-safe (pdf.js).
+const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const DocumentsPage = lazy(() => import("./pages/DocumentsPage"));
+const PlaceBoxPage = lazy(() => import("./pages/PlaceBoxPage"));
+const JobPage = lazy(() => import("./pages/JobPage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const TemplatesPage = lazy(() => import("./pages/TemplatesPage"));
+const AdminPage = lazy(() => import("./pages/AdminPage"));
+
+const pageFallback = (
+  <div style={{ padding: 32 }}>
+    <div className="skeleton" style={{ height: 120, maxWidth: 720 }} />
+  </div>
+);
+
+/** Keep <title>/description in step with client-side navigation. */
+function useDocumentMeta() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const isApp = /^\/(dashboard|documents|d\/|jobs\/|templates|settings|admin)/.test(pathname);
+    const m = metaFor(pathname) || (isApp ? APP_META : NOT_FOUND_META);
+    document.title = m.title;
+    document.querySelector('meta[name="description"]')?.setAttribute("content", m.description);
+  }, [pathname]);
+}
+
+/** Public page wrapper: marketing header/footer. */
+function Pub({ user, children }: { user: User | null; children: React.ReactNode }) {
+  return <MarketingShell user={user}>{children}</MarketingShell>;
+}
 
 function Guard({
   user,
@@ -27,7 +60,7 @@ function Guard({
 }) {
   return (
     <AppShell user={user} onLogout={onLogout}>
-      {children}
+      <Suspense fallback={pageFallback}>{children}</Suspense>
     </AppShell>
   );
 }
@@ -36,6 +69,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const nav = useNavigate();
+  useDocumentMeta();
 
   useEffect(() => {
     api<User>("/auth/me")
@@ -50,13 +84,9 @@ export default function App() {
     nav("/");
   }
 
-  if (loading) {
-    return (
-      <div className="auth-wrap">
-        <div className="skeleton" style={{ width: 280, height: 120 }} />
-      </div>
-    );
-  }
+  // Public pages render at once (and are prerendered for crawlers); only app
+  // routes wait for the session check.
+  const authGate = (el: React.ReactNode) => (loading ? pageFallback : el);
 
   return (
     <ToastProvider>
@@ -95,88 +125,79 @@ export default function App() {
         />
         <Route
           path="/dashboard"
-          element={
-            user ? (
+          element={authGate(user ? (
               <Guard user={user} onLogout={logout}>
                 <DashboardPage user={user} />
               </Guard>
             ) : (
               <Navigate to="/login" replace />
-            )
-          }
+            ))}
         />
         <Route
           path="/documents"
-          element={
-            user ? (
+          element={authGate(user ? (
               <Guard user={user} onLogout={logout}>
                 <DocumentsPage />
               </Guard>
             ) : (
               <Navigate to="/login" replace />
-            )
-          }
+            ))}
         />
         <Route
           path="/d/:publicId"
-          element={
-            user ? (
+          element={authGate(user ? (
               <Guard user={user} onLogout={logout}>
                 <PlaceBoxPage />
               </Guard>
             ) : (
               <MarketingShell user={null}>
                 <div className="section" style={{ paddingTop: 24, maxWidth: 1120, margin: "0 auto" }}>
-                  <PlaceBoxPage />
+                  <Suspense fallback={pageFallback}>
+                    <PlaceBoxPage />
+                  </Suspense>
                 </div>
               </MarketingShell>
-            )
-          }
+            ))}
         />
         <Route
           path="/jobs/:jobId"
-          element={
-            user ? (
+          element={authGate(user ? (
               <Guard user={user} onLogout={logout}>
                 <JobPage />
               </Guard>
             ) : (
               <MarketingShell user={null}>
                 <div className="section" style={{ paddingTop: 24, maxWidth: 720, margin: "0 auto" }}>
-                  <JobPage />
+                  <Suspense fallback={pageFallback}>
+                    <JobPage />
+                  </Suspense>
                 </div>
               </MarketingShell>
-            )
-          }
+            ))}
         />
         <Route
           path="/templates"
-          element={
-            user ? (
+          element={authGate(user ? (
               <Guard user={user} onLogout={logout}>
                 <TemplatesPage />
               </Guard>
             ) : (
               <Navigate to="/login" replace />
-            )
-          }
+            ))}
         />
         <Route
           path="/settings"
-          element={
-            user ? (
+          element={authGate(user ? (
               <Guard user={user} onLogout={logout}>
                 <SettingsPage user={user} />
               </Guard>
             ) : (
               <Navigate to="/login" replace />
-            )
-          }
+            ))}
         />
         <Route
           path="/admin"
-          element={
-            user && user.role?.toUpperCase() === "ADMIN" ? (
+          element={authGate(user && user.role?.toUpperCase() === "ADMIN" ? (
               <Guard user={user} onLogout={logout}>
                 <AdminPage />
               </Guard>
@@ -184,10 +205,17 @@ export default function App() {
               <Navigate to="/dashboard" replace />
             ) : (
               <Navigate to="/login" replace />
-            )
-          }
+            ))}
         />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="/sign-pdf" element={<Pub user={user}><SignPdfPage /></Pub>} />
+        <Route path="/faq" element={<Pub user={user}><FaqPage /></Pub>} />
+        <Route path="/blog" element={<Pub user={user}><BlogIndexPage /></Pub>} />
+        <Route path="/blog/:slug" element={<Pub user={user}><BlogPostPage /></Pub>} />
+        <Route path="/signer" element={<Pub user={user}><SignerPage /></Pub>} />
+        <Route path="/offline" element={<Pub user={user}><OfflinePage /></Pub>} />
+        <Route path="/terms" element={<Pub user={user}><TermsPage /></Pub>} />
+        <Route path="/privacy" element={<Pub user={user}><PrivacyPage /></Pub>} />
+        <Route path="*" element={<Pub user={user}><NotFoundPage /></Pub>} />
       </Routes>
     </ToastProvider>
   );

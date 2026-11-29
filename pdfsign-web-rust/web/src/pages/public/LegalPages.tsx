@@ -1,0 +1,182 @@
+import { HOME, HOME_FACTS } from "../../homeContent";
+import { PageHeader } from "./parts";
+
+const UPDATED = "29/11/2026";
+
+function Contact({ role }: { role: string }) {
+  return (
+    <>
+      <p>
+        {role}: <strong>{HOME.company.name}</strong>. Mã số thuế: <strong>{HOME.company.taxId}</strong>.
+      </p>
+      {HOME_FACTS.address && <p>Địa chỉ: {HOME_FACTS.address}</p>}
+      <p>
+        Liên hệ: <a href={`mailto:${HOME.company.email}`}>{HOME.company.email}</a>
+        {HOME_FACTS.zaloUrl && (
+          <>
+            {" "}
+            hoặc Zalo:{" "}
+            <a href={HOME_FACTS.zaloUrl} target="_blank" rel="noreferrer">
+              {HOME_FACTS.hotline}
+            </a>
+          </>
+        )}
+        .
+      </p>
+    </>
+  );
+}
+
+export function TermsPage() {
+  return (
+    <>
+      <PageHeader crumbs={[{ name: "Trang chủ", to: "/" }, { name: "Điều khoản dịch vụ" }]} title="Điều khoản dịch vụ" lead={`Cập nhật lần cuối: ${UPDATED}`} />
+      <div className="pub-wrap pub-body prose">
+        <h2>1. Giới thiệu</h2>
+        <p>
+          PDFSign (trước đây là PDFSignPro Cloud, &quot;Dịch vụ&quot;) là nền tảng ký số PDF trực tuyến tại pdfsign.vn. Bằng việc truy cập và
+          sử dụng Dịch vụ, bạn đồng ý tuân thủ các điều khoản dưới đây. Nếu không đồng ý, vui lòng ngừng sử dụng Dịch vụ.
+        </p>
+        <h2>2. Phạm vi dịch vụ</h2>
+        <ul>
+          <li>Tải lên tài liệu PDF để ký số bằng USB Token (chữ ký số PKCS#11).</li>
+          <li>Đặt vị trí chữ ký, ký nháy, chọn mẫu chữ ký và con dấu.</li>
+          <li>Ký số chuẩn PAdES thông qua app PDFSign trên Windows.</li>
+          <li>Xác minh chữ ký số trong file PDF.</li>
+          <li>Công cụ ký PDF bằng ảnh chữ ký (/sign-pdf), xử lý hoàn toàn trên trình duyệt.</li>
+        </ul>
+        <h2>3. Tài khoản người dùng</h2>
+        <p>
+          Bạn có thể ký thử một số file mà không cần tài khoản. Khi đăng ký bằng email, tài liệu tải lên được gắn với tài khoản để quản lý. Bạn
+          chịu trách nhiệm bảo mật mật khẩu và mọi hoạt động diễn ra dưới tài khoản của mình.
+        </p>
+        <h2>4. Quyền sở hữu tài liệu</h2>
+        <p>
+          Bạn giữ toàn quyền sở hữu đối với tài liệu tải lên. PDFSign không yêu cầu quyền sở hữu trí tuệ đối với nội dung của bạn và chỉ xử lý
+          tài liệu để cung cấp Dịch vụ.
+        </p>
+        <h2>5. Hạn chế sử dụng</h2>
+        <p>Bạn cam kết không sử dụng Dịch vụ để:</p>
+        <ul>
+          <li>Tải lên nội dung vi phạm pháp luật Việt Nam hoặc pháp luật quốc tế.</li>
+          <li>Giả mạo chữ ký số hoặc sử dụng chứng thư số không thuộc quyền sở hữu của bạn.</li>
+          <li>Gây ảnh hưởng đến hoạt động bình thường của hệ thống (tấn công, spam, khai thác lỗ hổng).</li>
+          <li>Sử dụng cho mục đích lừa đảo, gian lận hoặc các hoạt động bất hợp pháp khác.</li>
+        </ul>
+        <h2>6. Gói dịch vụ và thanh toán</h2>
+        <p>
+          Hạn mức và giá của từng gói được công bố tại mục Bảng giá trên trang chủ, đã gồm VAT. Mọi gói trả phí đều được xuất hóa đơn điện tử.
+        </p>
+        <h2>7. Giới hạn trách nhiệm</h2>
+        <p>
+          PDFSign cung cấp Dịch vụ trên cơ sở &quot;nguyên trạng&quot; (as-is). Chúng tôi nỗ lực đảm bảo tính sẵn sàng và bảo mật, nhưng không
+          đảm bảo Dịch vụ hoạt động liên tục không gián đoạn. PDFSign không chịu trách nhiệm đối với:
+        </p>
+        <ul>
+          <li>Thiệt hại phát sinh từ việc sử dụng hoặc không thể sử dụng Dịch vụ.</li>
+          <li>Mất mát dữ liệu do nguyên nhân ngoài tầm kiểm soát.</li>
+          <li>Tính hợp lệ pháp lý của chữ ký số — điều này phụ thuộc vào chứng thư số và nhà cung cấp CA của bạn.</li>
+        </ul>
+        <h2>8. Lưu trữ dữ liệu</h2>
+        <p>
+          Tài liệu tải lên và tài liệu đã ký được lưu trên máy chủ do Digitech vận hành và <strong>tự xóa sau 2 ngày</strong>. Bạn cần tải về
+          và lưu bản sao tài liệu đã ký trước khi hết hạn.
+        </p>
+        <h2>9. Chấm dứt dịch vụ</h2>
+        <p>
+          Chúng tôi có quyền tạm ngừng hoặc chấm dứt quyền truy cập của bạn nếu vi phạm Điều khoản dịch vụ. Bạn có thể ngừng sử dụng Dịch vụ bất
+          kỳ lúc nào.
+        </p>
+        <h2>10. Thay đổi điều khoản</h2>
+        <p>
+          PDFSign có quyền cập nhật Điều khoản dịch vụ. Thay đổi quan trọng sẽ được thông báo trên trang web. Việc tiếp tục sử dụng Dịch vụ sau
+          thay đổi đồng nghĩa với việc bạn chấp nhận điều khoản mới.
+        </p>
+        <h2>11. Liên hệ</h2>
+        <Contact role="Đơn vị cung cấp dịch vụ" />
+      </div>
+    </>
+  );
+}
+
+export function PrivacyPage() {
+  return (
+    <>
+      <PageHeader crumbs={[{ name: "Trang chủ", to: "/" }, { name: "Chính sách bảo mật" }]} title="Chính sách bảo mật" lead={`Cập nhật lần cuối: ${UPDATED}`} />
+      <div className="pub-wrap pub-body prose">
+        <h2>1. Thông tin chúng tôi thu thập</h2>
+        <ul>
+          <li>
+            <strong>Thông tin tài khoản:</strong> email, tên (nếu bạn nhập) và mật khẩu đã được băm khi bạn đăng ký.
+          </li>
+          <li>
+            <strong>Tài liệu PDF:</strong> file bạn tải lên để ký số. Tài liệu được mã hóa khi truyền tải (TLS) và tự xóa sau 2 ngày.
+          </li>
+          <li>
+            <strong>Mẫu chữ ký:</strong> cấu hình mẫu và ảnh con dấu, chữ ký tay bạn tải lên tài khoản.
+          </li>
+          <li>
+            <strong>Thông tin chữ ký:</strong> metadata chứng thư số (tên người ký, tổ chức, thời gian ký). Không bao giờ lưu khóa riêng.
+          </li>
+          <li>
+            <strong>Dữ liệu kỹ thuật:</strong> địa chỉ IP, loại trình duyệt, thời gian truy cập (phục vụ vận hành, chống lạm dụng).
+          </li>
+        </ul>
+        <p>
+          Công cụ ký PDF bằng ảnh chữ ký (/sign-pdf) xử lý file ngay trên trình duyệt của bạn; file đó không được gửi lên máy chủ.
+        </p>
+        <h2>2. Mục đích sử dụng thông tin</h2>
+        <ul>
+          <li>Cung cấp dịch vụ ký số PDF theo yêu cầu của bạn.</li>
+          <li>Xác thực khi đăng nhập và quản lý tài liệu trên bảng điều khiển.</li>
+          <li>Tính hạn mức gói và xuất hóa đơn.</li>
+          <li>Cải thiện chất lượng dịch vụ, phát hiện và ngăn chặn hành vi lạm dụng.</li>
+        </ul>
+        <h2>3. Bảo mật dữ liệu</h2>
+        <ul>
+          <li>
+            <strong>Mã hóa truyền tải:</strong> toàn bộ dữ liệu được truyền qua HTTPS/TLS.
+          </li>
+          <li>
+            <strong>Lưu trữ có thời hạn:</strong> tài liệu lưu trên máy chủ do Digitech vận hành, tự xóa sau 2 ngày; đường dẫn tải file có chữ
+            ký và hết hạn sau vài phút.
+          </li>
+          <li>
+            <strong>Ký số tại máy người dùng:</strong> khóa riêng không bao giờ rời khỏi USB Token. Việc ký diễn ra trên máy tính của bạn qua app
+            PDFSign.
+          </li>
+          <li>
+            <strong>Không gửi mã PIN:</strong> mã PIN USB Token chỉ nhập trong app trên máy bạn, không gửi lên máy chủ.
+          </li>
+        </ul>
+        <h2>4. Chia sẻ thông tin</h2>
+        <p>
+          Chúng tôi <strong>không bán, cho thuê hoặc chia sẻ</strong> thông tin cá nhân của bạn cho bên thứ ba, ngoại trừ khi được bạn đồng ý
+          hoặc yêu cầu, hoặc khi cần thiết để tuân thủ pháp luật theo yêu cầu của cơ quan có thẩm quyền.
+        </p>
+        <h2>5. Liên kết chia sẻ tài liệu</h2>
+        <p>
+          Ai có liên kết tài liệu đều có thể xem và tải tài liệu cho tới khi tài liệu hết hạn lưu trữ. Bạn chịu trách nhiệm quản lý việc chia
+          sẻ liên kết của mình.
+        </p>
+        <h2>6. Cookie</h2>
+        <p>Chúng tôi dùng cookie phiên để duy trì đăng nhập. Bạn có thể tắt cookie trong cài đặt trình duyệt, khi đó sẽ không đăng nhập được.</p>
+        <h2>7. Quyền của bạn</h2>
+        <ul>
+          <li>Yêu cầu xem, chỉnh sửa hoặc xóa thông tin cá nhân.</li>
+          <li>Yêu cầu xóa tài liệu đã tải lên trước thời hạn.</li>
+          <li>Ngừng sử dụng Dịch vụ và yêu cầu xóa tài khoản.</li>
+        </ul>
+        <h2>8. Lưu trữ và xóa dữ liệu</h2>
+        <p>
+          Tài liệu tự xóa sau 2 ngày. Khi bạn yêu cầu xóa tài khoản, dữ liệu tài khoản và mẫu chữ ký được xóa trong vòng 30 ngày, trừ thông tin
+          hóa đơn phải lưu theo quy định pháp luật.
+        </p>
+        <h2>9. Thay đổi chính sách</h2>
+        <p>Chúng tôi có thể cập nhật Chính sách bảo mật. Thay đổi quan trọng sẽ được thông báo trên trang web; ngày cập nhật ghi ở đầu trang.</p>
+        <h2>10. Liên hệ</h2>
+        <Contact role="Đơn vị xử lý dữ liệu" />
+      </div>
+    </>
+  );
+}
