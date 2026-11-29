@@ -12,7 +12,8 @@ import { HOME, HOME_FACTS, WINDOWS_APP_VERSION } from "../homeContent";
 
 export const SITE_URL = "https://pdfsign.vn";
 export const SITE_NAME = "PDFSign";
-export const OG_IMAGE = `${SITE_URL}/og.png`;
+// New file name whenever the picture changes, so Zalo/Facebook fetch it again.
+export const OG_IMAGE = `${SITE_URL}/og-v2.png`;
 
 export type PageMeta = {
   path: string;
