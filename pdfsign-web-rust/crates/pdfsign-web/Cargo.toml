@@ -41,4 +41,9 @@ dotenvy = "0.15"
 jsonwebtoken = "9"
 # Already in the build via pdfsign-core (TSA/LTV); used for DigiMail + Google OAuth.
 ureq = "3"
+# Platform e-signature key (PAdES seal for OTP-verified electronic signatures).
+rsa = { version = "0.9", features = ["sha2"] }
+x509-cert = { version = "0.2", features = ["builder"] }
+der = "0.7"
+spki = "0.7"
 

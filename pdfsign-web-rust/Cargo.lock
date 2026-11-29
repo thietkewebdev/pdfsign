@@ -1582,6 +1582,7 @@ dependencies = [
  "axum-extra",
  "base64 0.22.1",
  "chrono",
+ "der",
  "dotenvy",
  "hex",
  "hmac",
@@ -1590,9 +1591,11 @@ dependencies = [
  "password-hash",
  "pdfsign-core",
  "rand 0.8.8",
+ "rsa",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "spki",
  "sqlx",
  "subtle",
  "thiserror",
@@ -1605,6 +1608,7 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "x509-cert",
 ]
 
 [[package]]
@@ -3143,6 +3147,8 @@ checksum = "1301e935010a701ae5f8655edc0ad17c44bad3ac5ce8c39185f75453b720ae94"
 dependencies = [
  "const-oid 0.9.6",
  "der",
+ "sha1",
+ "signature",
  "spki",
  "tls_codec",
 ]

@@ -14,6 +14,7 @@ const groups = [
     items: [
       { to: "/dashboard", label: "Tổng quan", icon: "home" },
       { to: "/documents", label: "Tài liệu", icon: "file" },
+      { to: "/yeu-cau-ky", label: "Yêu cầu ký", icon: "send" },
       { to: "/templates", label: "Mẫu chữ ký", icon: "stamp" },
       { to: "/verify", label: "Xác minh", icon: "shield" },
     ],

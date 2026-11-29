@@ -27,6 +27,10 @@ const JobPage = lazy(() => import("./pages/JobPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const TemplatesPage = lazy(() => import("./pages/TemplatesPage"));
 const AdminPage = lazy(() => import("./pages/AdminPage"));
+const EnvelopesPage = lazy(() => import("./pages/EnvelopesPage"));
+const EnvelopeNewPage = lazy(() => import("./pages/EnvelopeNewPage"));
+const AuditPage = lazy(() => import("./pages/AuditPage"));
+const SignRequestPage = lazy(() => import("./pages/public/SignRequestPage"));
 
 const pageFallback = (
   <div style={{ padding: 32 }}>
@@ -38,7 +42,7 @@ const pageFallback = (
 function useDocumentMeta() {
   const { pathname } = useLocation();
   useEffect(() => {
-    const isApp = /^\/(dashboard|documents|d\/|jobs\/|templates|settings|admin)/.test(pathname);
+    const isApp = /^\/(dashboard|documents|d\/|jobs\/|templates|settings|admin|yeu-cau-ky|ky\/)/.test(pathname);
     const m = metaFor(pathname) || (isApp ? APP_META : NOT_FOUND_META);
     document.title = m.title;
     document.querySelector('meta[name="description"]')?.setAttribute("content", m.description);
@@ -218,6 +222,28 @@ export default function App() {
         />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={user ? <GoNext /> : <ResetPasswordPage onAuth={setUser} />} />
+        {(
+          [
+            ["/yeu-cau-ky", <EnvelopesPage key="l" />],
+            ["/yeu-cau-ky/moi", user ? <EnvelopeNewPage key="n" user={user} /> : null],
+            ["/yeu-cau-ky/:id", <EnvelopesPage key="d" />],
+            ["/yeu-cau-ky/:id/chung-tu", <AuditPage key="a" owner />],
+          ] as [string, React.ReactNode][]
+        ).map(([path, page]) => (
+          <Route
+            key={path}
+            path={path}
+            element={authGate(user ? (
+                <Guard user={user} onLogout={logout}>
+                  {page}
+                </Guard>
+              ) : (
+                <Navigate to={`/login?next=${encodeURIComponent(path.includes(":") ? "/yeu-cau-ky" : path)}`} replace />
+              ))}
+          />
+        ))}
+        <Route path="/ky/:token" element={<Suspense fallback={pageFallback}><SignRequestPage /></Suspense>} />
+        <Route path="/ky/:token/chung-tu" element={<Suspense fallback={pageFallback}><AuditPage owner={false} /></Suspense>} />
         <Route path="/sign-pdf" element={<Pub user={user}><SignPdfPage /></Pub>} />
         <Route path="/faq" element={<Pub user={user}><FaqPage /></Pub>} />
         <Route path="/blog" element={<Pub user={user}><BlogIndexPage /></Pub>} />

@@ -87,6 +87,20 @@ Plans: `free` | `personal` | `business` | `unlimited`.
 
 Or open `/admin` when logged in as a user with `role=ADMIN`.
 
+## Signing requests (yêu cầu ký)
+
+Senders invite signers by email (`/yeu-cau-ky`); each signer opens `/ky/{link}`.
+Token signers sign through the PDFSign desktop app; electronic signers confirm an email OTP
+and draw their signature, which the server seals with the **platform e-signature key**:
+
+- Default: a self-signed RSA key "PDFSign E-Signature" is generated on first use in
+  `STORAGE_DIR/keys/esign.key.pem` + `esign.cert.pem` (key file mode 600). **Back up this folder**
+  together with `documents/`; losing it only affects future signatures, not existing PDFs.
+- Optional: `ESIGN_KEY_FILE` / `ESIGN_CERT_FILE` (PEM, PKCS#8 key) to use an organisation
+  certificate issued by a CA, so Adobe shows the seal as trusted.
+- Needs DigiMail (invites, OTP, reminders). Reminders every 48 h (max 3) and expiry run hourly.
+- Plans: Pro uses one monthly file per request; Free can send 1 request a month.
+
 ## Automatic payment (SePay)
 
 Users pay by VietQR bank transfer; SePay notifies the server and the plan turns on by itself.

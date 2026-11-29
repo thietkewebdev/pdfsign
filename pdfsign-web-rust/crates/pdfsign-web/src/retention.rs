@@ -218,6 +218,9 @@ pub fn spawn_cleanup_loop(state: AppState) {
             if let Err(e) = notify_file_grace(&state).await {
                 tracing::error!(error = %e, "file grace notices failed");
             }
+            if let Err(e) = crate::routes::envelopes::housekeeping(&state).await {
+                tracing::error!(error = %e, "signing request housekeeping failed");
+            }
         }
     });
 }
@@ -228,5 +231,7 @@ pub async fn run_maintenance(state: &AppState) -> anyhow::Result<serde_json::Val
     let expired = expire_plans(state).await?;
     let notices = notify_file_grace(state).await?;
     let purged = purge_expired(state).await?;
-    Ok(serde_json::json!({ "plansExpired": expired, "graceNotices": notices, "purged": purged }))
+    let (env_expired, env_reminded) = crate::routes::envelopes::housekeeping(state).await?;
+    Ok(serde_json::json!({ "plansExpired": expired, "graceNotices": notices, "purged": purged,
+        "requestsExpired": env_expired, "requestsReminded": env_reminded }))
 }

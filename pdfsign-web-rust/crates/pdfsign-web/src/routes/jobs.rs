@@ -714,6 +714,30 @@ pub async fn complete(
 
     record_completion(&state, &job.id, &job.document_id).await?;
 
+    // A signature for a signing request: the request moves on; the sender's quota
+    // was counted when the request was created and the file's lifetime follows it.
+    let envelope_signer: Option<String> =
+        sqlx::query_scalar("SELECT envelope_signer_id FROM signing_jobs WHERE id = $1")
+            .bind(&job.id)
+            .fetch_one(&state.db)
+            .await?;
+    if let Some(sid) = envelope_signer {
+        let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&pdf));
+        if let Err(e) = crate::routes::envelopes::on_digital_signed(
+            &state,
+            &sid,
+            &out_id,
+            next_version,
+            &sha,
+            cert_meta.as_ref(),
+        )
+        .await
+        {
+            tracing::error!(error = %e.message, signer = %sid, "signing request update failed");
+        }
+        return Ok(Json(response));
+    }
+
     // Refresh file retention clock from sign time; count toward account quota.
     let owner: Option<String> = sqlx::query_scalar("SELECT user_id FROM documents WHERE id = $1")
         .bind(&job.document_id)
@@ -728,13 +752,7 @@ pub async fn complete(
             .execute(&state.db)
             .await;
 
-    if let Some(uid) =
-        sqlx::query_as::<_, (Option<String>,)>("SELECT user_id FROM documents WHERE id = $1")
-            .bind(&job.document_id)
-            .fetch_optional(&state.db)
-            .await?
-            .and_then(|r| r.0)
-    {
+    if let Some(uid) = owner {
         record_signed_usage(&state, &uid).await?;
     }
 

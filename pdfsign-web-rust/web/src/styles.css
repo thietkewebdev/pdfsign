@@ -558,3 +558,4 @@ a.linkish:hover { text-decoration: underline; }
   background: #fff; box-shadow: 0 0 0 1px var(--line);
 }
 .bank-strip img { display: block; max-width: 92px; object-fit: contain; }
+.doc-actions .doc-send { margin-left: 14px; font-size: 13px; }

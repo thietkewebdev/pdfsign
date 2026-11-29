@@ -228,3 +228,12 @@ mod tests {
         ));
     }
 }
+
+/// Signing-request link secret: binds a signer id to its current nonce.
+pub fn envelope_link_mac(secret: &str, signer_id: &str, nonce: &str) -> String {
+    hmac_hex(secret, &["envelope-signer", signer_id, nonce])[..32].to_string()
+}
+
+pub fn envelope_link_ok(secret: &str, signer_id: &str, nonce: &str, mac: &str) -> bool {
+    ct_eq_hex(&envelope_link_mac(secret, signer_id, nonce), mac)
+}

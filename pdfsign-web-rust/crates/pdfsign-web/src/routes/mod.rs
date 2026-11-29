@@ -3,6 +3,7 @@ pub mod admin;
 pub mod auth;
 pub mod billing;
 pub mod documents;
+pub mod envelopes;
 pub mod guest;
 pub mod health;
 pub mod jobs;
@@ -65,6 +66,20 @@ pub fn router(state: AppState) -> Router {
         .route("/signer/file", get(jobs::signer_file))
         .route("/signer/complete", post(jobs::complete))
         .route("/verify", post(verify::verify_upload))
+        .route("/envelopes", get(envelopes::list).post(envelopes::create))
+        .route("/envelopes/{env_id}", get(envelopes::detail))
+        .route("/envelopes/{env_id}/cancel", post(envelopes::cancel))
+        .route("/envelopes/{env_id}/remind", post(envelopes::remind))
+        .route("/envelopes/{env_id}/audit", get(envelopes::audit))
+        .route("/envelopes/{env_id}/signers/{signer_id}/link", get(envelopes::signer_link))
+        .route("/sign/{token}", get(envelopes::sign_view))
+        .route("/sign/{token}/file", get(envelopes::sign_file))
+        .route("/sign/{token}/otp", post(envelopes::otp_send))
+        .route("/sign/{token}/otp/verify", post(envelopes::otp_verify))
+        .route("/sign/{token}/esign", post(envelopes::esign))
+        .route("/sign/{token}/job", post(envelopes::start_job))
+        .route("/sign/{token}/decline", post(envelopes::decline))
+        .route("/sign/{token}/audit", get(envelopes::sign_audit))
         .route("/admin/overview", get(admin::overview))
         .route("/admin/users", get(admin::list_users))
         .route("/admin/users/{user_id}/plan", post(admin::set_user_plan))

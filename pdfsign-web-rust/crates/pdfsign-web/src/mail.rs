@@ -169,14 +169,14 @@ pub fn welcome(cfg: &Config, to: &str, name: Option<&str>) -> Email {
         "Tài khoản PDFSign đã sẵn sàng. Ký file đầu tiên trong một phút.",
         "Tài khoản PDFSign đã sẵn sàng",
         &format!(
-            "<p>{}</p><p>Bạn có 5 lượt ký thử miễn phí. Ba bước để ký file đầu tiên:</p><ol style=\"padding-left:20px;margin:0 0 8px\"><li>Tải file PDF lên và kéo ô chữ ký vào chỗ cần ký.</li><li>Cài app PDFSign cho Windows (một lần, khoảng 8 MB).</li><li>Cắm USB Token, nhập PIN. Xong.</li></ol>",
+            "<p>{}</p><p>Gói Miễn phí cho bạn ký 5 file mỗi tháng. Ba bước để ký file đầu tiên:</p><ol style=\"padding-left:20px;margin:0 0 8px\"><li>Tải file PDF lên và kéo ô chữ ký vào chỗ cần ký.</li><li>Cài app PDFSign cho Windows (một lần, khoảng 8 MB).</li><li>Cắm USB Token, nhập PIN. Xong.</li></ol>",
             hello(name)
         ),
         Some(Btn { label: "Ký file đầu tiên", url: &link }),
         "Bạn nhận email này vì vừa tạo tài khoản PDFSign.",
     );
     let text = format!(
-        "{}\n\nTài khoản PDFSign đã sẵn sàng. Bạn có 5 lượt ký thử miễn phí.\n1. Tải PDF lên, kéo ô chữ ký vào chỗ cần ký.\n2. Cài app PDFSign cho Windows.\n3. Cắm USB Token, nhập PIN.\n\nBắt đầu: {link}\n\nHỗ trợ: info@pdfsign.vn, Zalo 0984.056.777",
+        "{}\n\nTài khoản PDFSign đã sẵn sàng. Gói Miễn phí: 5 file mỗi tháng.\n1. Tải PDF lên, kéo ô chữ ký vào chỗ cần ký.\n2. Cài app PDFSign cho Windows.\n3. Cắm USB Token, nhập PIN.\n\nBắt đầu: {link}\n\nHỗ trợ: info@pdfsign.vn, Zalo 0984.056.777",
         hello(name)
     );
     Email {
@@ -354,6 +354,177 @@ pub fn files_deleting_soon(cfg: &Config, to: &str, name: Option<&str>, delete_on
         tag: "files_deleting",
         idempotency_key: Some(format!("pdfsign-files-deleting-{key}")),
     }
+}
+
+// ---------- signing requests ----------
+
+/// A plain message with one button; every signing-request email uses this shape.
+#[allow(clippy::too_many_arguments)]
+fn simple(
+    cfg: &Config,
+    to: &str,
+    subject: String,
+    heading: &str,
+    body_html: String,
+    text: String,
+    btn: Option<(&str, &str)>,
+    foot: &str,
+    tag: &'static str,
+    idem: Option<String>,
+) -> Email {
+    let html = layout(
+        cfg,
+        &subject,
+        heading,
+        &body_html,
+        btn.map(|(label, url)| Btn { label, url }),
+        foot,
+    );
+    Email { to: to.into(), subject, html, text, tag, idempotency_key: idem }
+}
+
+fn quote(msg: Option<&str>) -> String {
+    match msg.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) => format!(
+            r#"<p style="margin:16px 0;padding:12px 14px;border-left:3px solid #e11d48;background:#fff1f2;border-radius:6px;white-space:pre-line">{}</p>"#,
+            esc(m)
+        ),
+        None => String::new(),
+    }
+}
+
+fn method_line(method: &str) -> &'static str {
+    if method == "digital" {
+        "Bạn ký bằng <b>USB Token chữ ký số</b> qua app PDFSign cho Windows."
+    } else {
+        "Bạn ký bằng <b>chữ ký điện tử</b>: nhận mã xác thực qua email này rồi vẽ chữ ký, không cần USB Token."
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn envelope_invite(
+    cfg: &Config,
+    to: &str,
+    signer_name: &str,
+    sender: &str,
+    title: &str,
+    message: Option<&str>,
+    method: &str,
+    link: &str,
+    deadline: &str,
+    reminder: bool,
+    key: &str,
+) -> Email {
+    let heading = if reminder { "Nhắc: tài liệu đang chờ bạn ký" } else { "Bạn được mời ký tài liệu" };
+    let body = format!(
+        "<p>{}</p><p><b>{}</b> gửi bạn tài liệu <b>{}</b> để ký.</p>{}<p>{}</p><p style=\"font-size:13px;color:#64748b\">Hạn ký: {}.</p>",
+        hello(Some(signer_name)),
+        esc(sender),
+        esc(title),
+        quote(message),
+        method_line(method),
+        esc(deadline)
+    );
+    let text = format!(
+        "Chào {signer_name},\n\n{sender} gửi bạn tài liệu \"{title}\" để ký.\n{}\nMở để xem và ký: {link}\nHạn ký: {deadline}.",
+        message.map(|m| format!("\nLời nhắn: {m}\n")).unwrap_or_default()
+    );
+    simple(
+        cfg,
+        to,
+        format!("{}{sender} mời bạn ký: {title}", if reminder { "Nhắc: " } else { "" }),
+        heading,
+        body,
+        text,
+        Some(("Xem và ký tài liệu", link)),
+        "Chỉ bạn nhận được đường dẫn này. Đừng chuyển tiếp email cho người khác.",
+        if reminder { "envelope_reminder" } else { "envelope_invite" },
+        Some(format!("pdfsign-env-{}-{key}", if reminder { "remind" } else { "invite" })),
+    )
+}
+
+pub fn envelope_otp(cfg: &Config, to: &str, name: &str, code: &str, title: &str) -> Email {
+    let body = format!(
+        "<p>{}</p><p>Mã xác thực để ký điện tử tài liệu <b>{}</b>:</p><p style=\"font-size:32px;font-weight:700;letter-spacing:8px;margin:12px 0;color:#0f172a\">{}</p><p>Mã có hiệu lực 10 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>",
+        hello(Some(name)),
+        esc(title),
+        esc(code)
+    );
+    let text = format!("Mã xác thực ký tài liệu \"{title}\": {code}\nHiệu lực 10 phút.");
+    simple(
+        cfg,
+        to,
+        format!("{code} là mã xác thực ký tài liệu"),
+        "Mã xác thực chữ ký điện tử",
+        body,
+        text,
+        None,
+        "Không chia sẻ mã này với bất kỳ ai, kể cả nhân viên PDFSign.",
+        "envelope_otp",
+        None,
+    )
+}
+
+pub fn envelope_completed(cfg: &Config, to: &str, name: &str, title: &str, link: &str, key: &str) -> Email {
+    let body = format!(
+        "<p>{}</p><p>Tất cả các bên đã ký xong tài liệu <b>{}</b>. Bạn có thể tải bản đã ký và xem chứng từ ký (ai ký, lúc nào, bằng cách nào).</p>",
+        hello(Some(name)),
+        esc(title)
+    );
+    let text = format!("Tất cả các bên đã ký xong \"{title}\". Tải bản đã ký: {link}");
+    simple(
+        cfg,
+        to,
+        format!("Đã ký xong: {title}"),
+        "Tài liệu đã được ký đầy đủ",
+        body,
+        text,
+        Some(("Tải tài liệu đã ký", link)),
+        "Bạn nhận email này vì là một bên trong yêu cầu ký trên PDFSign.",
+        "envelope_completed",
+        Some(format!("pdfsign-env-done-{key}")),
+    )
+}
+
+pub fn envelope_progress(cfg: &Config, to: &str, title: &str, who: &str, link: &str, key: &str) -> Email {
+    let body = format!("<p><b>{}</b> đã ký tài liệu <b>{}</b>. PDFSign đã gửi lời mời đến người ký tiếp theo.</p>", esc(who), esc(title));
+    let text = format!("{who} đã ký \"{title}\". Theo dõi: {link}");
+    simple(cfg, to, format!("{who} đã ký: {title}"), "Có người vừa ký", body, text,
+        Some(("Xem tiến độ", link)), "Bạn nhận email này vì đã gửi yêu cầu ký trên PDFSign.", "envelope_progress",
+        Some(format!("pdfsign-env-progress-{key}")))
+}
+
+pub fn envelope_declined(cfg: &Config, to: &str, title: &str, who: &str, reason: Option<&str>, link: &str, key: &str) -> Email {
+    let body = format!(
+        "<p><b>{}</b> đã từ chối ký tài liệu <b>{}</b>. Yêu cầu ký đã dừng.</p>{}",
+        esc(who),
+        esc(title),
+        quote(reason)
+    );
+    let text = format!("{who} đã từ chối ký \"{title}\".{}\nXem: {link}", reason.map(|r| format!(" Lý do: {r}")).unwrap_or_default());
+    simple(cfg, to, format!("{who} từ chối ký: {title}"), "Một người đã từ chối ký", body, text,
+        Some(("Xem yêu cầu ký", link)), "Bạn nhận email này vì đã gửi yêu cầu ký trên PDFSign.", "envelope_declined",
+        Some(format!("pdfsign-env-declined-{key}")))
+}
+
+pub fn envelope_stopped(cfg: &Config, to: &str, name: &str, title: &str, sender: &str, expired: bool, key: &str) -> Email {
+    let (subject, heading, body) = if expired {
+        (
+            format!("Hết hạn ký: {title}"),
+            "Yêu cầu ký đã hết hạn",
+            format!("<p>{}</p><p>Yêu cầu ký tài liệu <b>{}</b> đã quá hạn mà chưa đủ chữ ký nên đã dừng.</p>", hello(Some(name)), esc(title)),
+        )
+    } else {
+        (
+            format!("{sender} đã hủy yêu cầu ký: {title}"),
+            "Yêu cầu ký đã bị hủy",
+            format!("<p>{}</p><p><b>{}</b> đã hủy yêu cầu ký tài liệu <b>{}</b>. Bạn không cần ký nữa.</p>", hello(Some(name)), esc(sender), esc(title)),
+        )
+    };
+    let text = format!("{subject}.");
+    simple(cfg, to, subject, heading, body, text, None,
+        "Bạn nhận email này vì liên quan đến một yêu cầu ký trên PDFSign.", "envelope_stopped",
+        Some(format!("pdfsign-env-stopped-{key}")))
 }
 
 pub fn test_message(cfg: &Config, to: &str) -> Email {

@@ -109,6 +109,8 @@ jobs:
         run: bash pdfsign-web-rust/scripts/test-auth-mail.sh
       - name: Plans (Free/Pro, storage, file retention, grace period)
         run: bash pdfsign-web-rust/scripts/test-plans.sh
+      - name: Signing requests (email invite, OTP e-signature, token signature)
+        run: bash pdfsign-web-rust/scripts/test-envelopes.sh
       - name: Automatic payment (SePay VietQR webhook)
         run: bash pdfsign-web-rust/scripts/test-sepay.sh
       - name: Dump server log on failure

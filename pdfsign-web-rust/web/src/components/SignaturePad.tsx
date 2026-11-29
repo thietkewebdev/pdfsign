@@ -13,7 +13,8 @@ export default function SignaturePad({
   inline = false,
 }: {
   onSave: (png: Blob) => void;
-  onCancel: () => void;
+  /** Omit to hide the cancel button (e.g. when the pad is part of a page). */
+  onCancel?: () => void;
   /** Render just the pad (inside another dialog) instead of its own modal. */
   inline?: boolean;
 }) {
@@ -102,9 +103,11 @@ export default function SignaturePad({
           <button type="button" className="btn btn-ghost" onClick={clear} disabled={empty}>
             Xóa
           </button>
-          <button type="button" className="btn btn-ghost" onClick={onCancel}>
-            Hủy
-          </button>
+          {onCancel && (
+            <button type="button" className="btn btn-ghost" onClick={onCancel}>
+              Hủy
+            </button>
+          )}
           <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={empty}>
             Dùng chữ ký này
           </button>
