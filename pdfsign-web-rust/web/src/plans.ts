@@ -39,6 +39,7 @@ export const PLANS: Plan[] = [
       `${FREE_MONTHLY_FILES} file mỗi tháng`,
       `Ký thử ${GUEST_FREE_FILES} file không cần đăng ký`,
       "File tự xóa sau 2 ngày",
+      "Gửi 1 văn bản cho đối tác ký mỗi tháng",
       "Xác minh chữ ký không giới hạn",
     ],
   },
@@ -55,7 +56,8 @@ export const PLANS: Plan[] = [
     features: [
       "100 file mỗi tháng",
       `Lưu file lâu dài, ${PRO_STORAGE} dung lượng`,
-      "Lịch sử ký, tải lại bất cứ lúc nào",
+      "Gửi hợp đồng, biên bản cho đối tác ký",
+      "Logo công ty trên trang ký và trang xác minh",
       "Hóa đơn VAT, hỗ trợ qua Zalo",
     ],
   },

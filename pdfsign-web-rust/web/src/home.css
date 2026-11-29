@@ -388,3 +388,124 @@
   .lp-paywith .bank-strip li { height: 32px; padding: 0 9px; }
   .lp-paywith .bank-strip img { height: 14px !important; max-width: 76px; }
 }
+
+/* ---- Văn bản ký: walkthrough ---- */
+.lp-docs { background: linear-gradient(180deg, #fff 0%, #fff1f2 100%); border-block: 1px solid #ffe4e6; overflow: hidden; }
+.lp-docs-head { max-width: 720px; }
+.lp-docs-new { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 14px; padding: 5px 12px 5px 6px; border-radius: 999px; background: #fff; box-shadow: 0 0 0 1px #fecdd3; font-size: 13px; font-weight: 700; color: #be123c; }
+.lp-docs-new::before { content: "MỚI"; padding: 2px 8px; border-radius: 999px; background: #e11d48; color: #fff; font-size: 11px; letter-spacing: 0.04em; }
+
+.dd { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 48px; align-items: center; margin-top: 44px; }
+.dd-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.dd-steps button {
+  position: relative; width: 100%; display: grid; grid-template-columns: 30px 1fr; gap: 14px; padding: 16px 18px; overflow: hidden;
+  border: 0; border-radius: 14px; background: transparent; font: inherit; text-align: left; color: #0f172a; cursor: pointer;
+  transition: background 0.2s;
+}
+.dd-steps button:hover { background: rgba(255, 255, 255, 0.7); }
+.dd-steps button.on { background: #fff; box-shadow: 0 1px 0 #ffe4e6, 0 10px 30px rgba(159, 18, 57, 0.08); }
+.dd-steps button:focus-visible { outline: 2px solid #e11d48; outline-offset: 2px; }
+.dd-n { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: #9f1239; background: #fff; box-shadow: inset 0 0 0 2px #fecdd3; }
+.dd-steps .on .dd-n { background: #e11d48; color: #fff; box-shadow: none; }
+.dd-steps .done .dd-n { background: #fecdd3; color: #9f1239; box-shadow: none; }
+.dd-txt { display: grid; gap: 4px; }
+.dd-txt b { font-size: 16.5px; letter-spacing: -0.01em; }
+.dd-txt span { display: none; color: #475569; font-size: 14.5px; line-height: 1.6; }
+.dd-steps .on .dd-txt span { display: block; }
+.dd-bar { position: absolute; left: 18px; right: 18px; bottom: 0; height: 3px; border-radius: 3px; background: #e11d48; transform-origin: left; animation: dd-bar linear forwards; }
+@keyframes dd-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+.dd-stage { position: relative; height: 470px; }
+.dd-paper {
+  position: absolute; left: 0; top: 10px; width: min(440px, 88%); padding: 26px 26px 18px; border-radius: 14px; background: #fff;
+  box-shadow: 0 0 0 1px #f1f5f9, 0 30px 60px rgba(15, 23, 42, 0.12); font-size: 12px; color: #0f172a;
+}
+.dd-paper-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 14px; }
+.dd-paper-top b { display: block; font-size: 14px; letter-spacing: 0.02em; }
+.dd-num { display: inline-block; margin-top: 6px; padding: 3px 9px; border-radius: 999px; background: #fff1f2; color: #be123c; font-weight: 700; font-size: 11.5px; }
+.s0 .dd-num { animation: dd-pop 0.5s 0.6s both cubic-bezier(.2,.9,.3,1.3); }
+.dd-files { font-size: 11px; font-weight: 600; color: #64748b; padding: 3px 8px; border-radius: 6px; background: #f1f5f9; }
+.dd-paper .ln { display: block; height: 8px; border-radius: 4px; background: #eef1f5; margin-top: 10px; }
+.dd-paper .ln.s { width: 72%; } .dd-paper .ln.m { width: 86%; }
+.dd-parties { display: flex; justify-content: space-between; margin: 22px 4px 8px; font-size: 10.5px; font-weight: 700; color: #334155; letter-spacing: 0.04em; }
+.dd-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dd-box { height: 74px; border-radius: 9px; border: 2px dashed var(--c); background: color-mix(in srgb, var(--c) 7%, #fff); display: grid; place-items: center; padding: 6px 8px; }
+.dd-box.a { --c: #e11d48; } .dd-box.b { --c: #2563eb; }
+.dd-box.is-signed { border-style: solid; background: #fff; }
+.dd-box.b.is-signed { --c: #e11d48; }
+.dd-box.late > * { animation: dd-fade 0.6s both; }
+.dd-box.a.late > * { animation-delay: 3.3s; }
+.dd-box.b.late > * { animation-delay: 2.6s; }
+.dd-ph { font-size: 11px; font-weight: 600; color: var(--c); }
+.dd-esign, .dd-dsign { display: flex; align-items: center; gap: 8px; width: 100%; }
+.dd-esign span, .dd-dsign span { display: grid; font-size: 9px; line-height: 1.35; color: #475569; }
+.dd-esign b { color: #1d4ed8; font-size: 9.5px; } .dd-dsign b { color: #e11d48; font-size: 9.5px; }
+.dd-esign .dd-ink { width: 54px; flex: none; }
+.dd-ink path { fill: none; stroke: #1d3fa8; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.dd-seal { width: 30px; height: 30px; flex: none; }
+.dd-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; margin-top: 18px; font-size: 8.5px; color: #94a3b8; }
+.dd-qr { width: 38px; height: 38px; flex: none; background: conic-gradient(from 90deg at 33% 33%, #0f172a 25%, transparent 0) 0 0/6.33px 6.33px; border-radius: 2px; }
+.s0 .dd-foot { animation: dd-fade 0.5s 1.1s both; }
+.s0 .dd-qr { animation: dd-pop 0.5s 1.3s both cubic-bezier(.2,.9,.3,1.3); }
+
+.dd-float { position: absolute; z-index: 2; background: #fff; border-radius: 16px; box-shadow: 0 0 0 1px #f1f5f9, 0 24px 50px rgba(15, 23, 42, 0.16); animation: dd-in 0.55s both cubic-bezier(.2,.8,.2,1); }
+.dd-toast { right: 0; bottom: 36px; display: flex; gap: 12px; padding: 16px 18px; width: 300px; animation-delay: 1.8s; }
+.dd-toast-ico { width: 34px; height: 34px; flex: none; border-radius: 10px; display: grid; place-items: center; background: #fff1f2; color: #e11d48; }
+.dd-toast b { font-size: 14px; }
+.dd-toast ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: 12.5px; color: #475569; }
+.dd-toast li { display: flex; align-items: center; gap: 8px; }
+.dd-toast li i { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 10px; font-weight: 700; color: #fff; }
+.dd-toast li.cc i { background: #e2e8f0; color: #475569; font-size: 8.5px; }
+
+.dd-phone { right: 4%; top: 0; width: 210px; padding: 26px 16px 18px; border-radius: 30px; box-shadow: 0 0 0 8px #0f172a, 0 30px 60px rgba(15, 23, 42, 0.3); }
+.dd-phone-notch { position: absolute; top: 8px; left: 50%; width: 60px; height: 6px; margin-left: -30px; border-radius: 6px; background: #0f172a; }
+.dd-phone-k { margin: 6px 0 8px; font-size: 11.5px; font-weight: 700; color: #334155; }
+.dd-otp { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-bottom: 12px; }
+.dd-otp span { height: 32px; border-radius: 7px; border: 1.5px solid #e2e8f0; display: grid; place-items: center; font-weight: 700; font-size: 15px; color: #0f172a; animation: dd-digit 0.25s both; }
+.dd-pad { height: 74px; border-radius: 10px; background: #f8fafc; border: 1px dashed #cbd5e1; display: grid; place-items: center; }
+.dd-pad .dd-ink { width: 150px; }
+.dd-ink.draw path { stroke-dasharray: 260; stroke-dashoffset: 260; animation: dd-draw 1.3s 1.4s ease-out forwards; }
+.dd-phone-btn { margin-top: 12px; padding: 9px; border-radius: 10px; background: #e11d48; color: #fff; text-align: center; font-size: 13px; font-weight: 700; animation: dd-press 0.3s 3s both; }
+
+.dd-pin { right: 2%; top: 46px; width: 270px; padding: 18px; }
+.dd-pin-head { display: flex; gap: 10px; align-items: center; }
+.dd-pin-logo { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: #e11d48; color: #fff; font-weight: 800; }
+.dd-pin-head b { display: block; font-size: 14px; } .dd-pin-head span { font-size: 11.5px; color: #64748b; }
+.dd-pin-dots { display: flex; gap: 8px; justify-content: center; margin: 18px 0 14px; padding: 12px; border-radius: 10px; background: #f8fafc; }
+.dd-pin-dots i { width: 10px; height: 10px; border-radius: 50%; background: #0f172a; animation: dd-digit 0.2s both; }
+.dd-mst { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 9px; background: #ecfdf5; color: #047857; font-size: 12px; font-weight: 700; animation: dd-fade 0.4s 1.4s both; }
+
+.dd-done { right: 0; bottom: 30px; width: 290px; padding: 18px; }
+.dd-done-head { display: flex; gap: 10px; align-items: center; color: #047857; }
+.dd-done-head > svg { width: 34px; height: 34px; padding: 8px; border-radius: 50%; background: #ecfdf5; flex: none; }
+.dd-done-head b { display: block; font-size: 14.5px; color: #0f172a; } .dd-done-head span { font-size: 12px; color: #64748b; }
+.dd-done ul { list-style: none; margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid #f1f5f9; display: grid; gap: 7px; font-size: 12.5px; color: #0f172a; }
+.dd-done li span { display: inline-block; width: 58px; color: #64748b; }
+
+.dd-extras { list-style: none; margin: 40px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.dd-extras li { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 999px; background: #fff; box-shadow: 0 0 0 1px #ffe4e6; font-size: 14px; font-weight: 600; color: #334155; }
+.dd-extras li svg { color: #e11d48; }
+.dd-cta { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 28px; }
+.dd-cta span { font-size: 14px; color: #64748b; max-width: 46ch; }
+
+@keyframes dd-in { from { opacity: 0; transform: translateY(14px) scale(0.98); } }
+@keyframes dd-fade { from { opacity: 0; } }
+@keyframes dd-pop { from { opacity: 0; transform: scale(0.6); } }
+@keyframes dd-digit { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes dd-draw { to { stroke-dashoffset: 0; } }
+@keyframes dd-press { 50% { transform: scale(0.95); filter: brightness(0.9); } }
+
+@media (max-width: 960px) {
+  .dd { grid-template-columns: 1fr; gap: 28px; }
+  .dd-stage { height: 440px; max-width: 560px; }
+}
+@media (max-width: 560px) {
+  .dd-stage { height: 580px; }
+  .dd-paper { width: 100%; padding: 20px 16px 14px; }
+  .dd-toast, .dd-done, .dd-pin { left: 6%; right: 6%; width: auto; top: auto; bottom: 0; }
+  .dd-phone { top: auto; bottom: 14px; right: 50%; margin-right: -105px; }
+  .dd-steps button { padding: 14px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-docs *, .lp-docs *::before { animation-duration: 0.001s !important; animation-delay: 0s !important; }
+}

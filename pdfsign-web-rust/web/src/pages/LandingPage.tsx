@@ -5,6 +5,7 @@ import AuthGateModal from "../components/AuthGateModal";
 import ContactPlanModal from "../components/ContactPlanModal";
 import { checkoutEnabled, useCheckoutEnabled } from "../checkout";
 import { BankStrip } from "../components/BankLogos";
+import DocsDemo from "../components/DocsDemo";
 import Icon from "../components/Icon";
 import SigningDemo from "../components/SigningDemo";
 import UploadCard from "../components/UploadCard";
@@ -112,6 +113,8 @@ export default function LandingPage({ user, onAuth }: { user: User | null; onAut
           </ul>
         </div>
       </section>
+
+      <DocsDemo loggedIn={!!user} />
 
       <section className="lp-section" id="why-pdfsign">
         <div className="home-wrap">
