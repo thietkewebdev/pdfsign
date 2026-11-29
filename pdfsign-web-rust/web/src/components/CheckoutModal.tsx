@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import { HOME_FACTS } from "../homeContent";
 import { BillingPeriod, formatVnd, Plan } from "../plans";
+import { BankLogo, bankIdFromCode, bankName, BankStrip } from "./BankLogos";
 import Icon from "./Icon";
 import "../checkout.css";
 
@@ -192,6 +193,7 @@ export default function CheckoutModal({
                     )}
                   </div>
                   <p className="co-qr-hint">Mở app ngân hàng, chọn quét QR. Số tiền và nội dung đã điền sẵn.</p>
+                  <BankStrip ids={["vcb", "bidv", "ctg", "agribank", "tcb", "acb", "vpb", "tpb"]} height={14} className="co-banks" />
                   <a className="co-qr-save" href={`${order.qrUrl}&download=true`} target="_blank" rel="noreferrer">
                     <Icon name="download" size={15} /> Lưu ảnh QR để mở trong app ngân hàng
                   </a>
@@ -205,7 +207,10 @@ export default function CheckoutModal({
                   <div className="co-rows">
                     <div className="co-row">
                       <span className="co-label">Ngân hàng</span>
-                      <span className="co-value">{order.bank.code}</span>
+                      <span className="co-value co-bank">
+                        {bankIdFromCode(order.bank.code) && <BankLogo id={bankIdFromCode(order.bank.code)!} height={20} />}
+                        {bankName(bankIdFromCode(order.bank.code)) ?? order.bank.code}
+                      </span>
                     </div>
                     {order.bank.account && <CopyRow label="Số tài khoản" value={order.bank.account} />}
                     {order.bank.accountName && (

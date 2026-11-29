@@ -549,3 +549,12 @@ a:hover { text-decoration: underline; }
 .doc-actions .doc-del:hover { text-decoration: underline; }
 a.linkish { color: var(--brand-ink); font-weight: 600; text-decoration: none; }
 a.linkish:hover { text-decoration: underline; }
+
+/* Bank logo strips (vnlogos) */
+.bank-strip { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bank-strip li {
+  display: flex; align-items: center; justify-content: center;
+  height: 38px; padding: 0 12px; border-radius: 10px;
+  background: #fff; box-shadow: 0 0 0 1px var(--line);
+}
+.bank-strip img { display: block; max-width: 92px; object-fit: contain; }

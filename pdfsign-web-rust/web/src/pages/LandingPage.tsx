@@ -4,6 +4,7 @@ import { api, ApiError, User } from "../api";
 import AuthGateModal from "../components/AuthGateModal";
 import ContactPlanModal from "../components/ContactPlanModal";
 import { checkoutEnabled, useCheckoutEnabled } from "../checkout";
+import { BankStrip } from "../components/BankLogos";
 import Icon from "../components/Icon";
 import SigningDemo from "../components/SigningDemo";
 import UploadCard from "../components/UploadCard";
@@ -317,6 +318,10 @@ export default function LandingPage({ user, onAuth }: { user: User | null; onAut
                 Nhắn Zalo tư vấn
               </a>
             </article>
+          </div>
+          <div className="lp-paywith">
+            <p>Thanh toán VietQR bằng app của mọi ngân hàng, gói bật ngay khi tiền về</p>
+            <BankStrip />
           </div>
         </div>
       </section>

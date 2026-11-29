@@ -380,3 +380,11 @@
 .lp-price-contact { background: #f8fafc; border-style: dashed; }
 .lp-price-contact .lp-price-amt { font-size: 26px; }
 .lp-price-contact .btn { text-align: center; justify-content: center; }
+
+.lp-paywith { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; margin-top: 22px; padding-top: 20px; border-top: 1px solid #e6eaf0; }
+.lp-paywith p { margin: 0; font-size: 14px; color: #475569; max-width: 300px; line-height: 1.45; }
+@media (max-width: 640px) {
+  .lp-paywith .bank-strip { gap: 6px; }
+  .lp-paywith .bank-strip li { height: 32px; padding: 0 9px; }
+  .lp-paywith .bank-strip img { height: 14px !important; max-width: 76px; }
+}

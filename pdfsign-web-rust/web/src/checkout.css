@@ -144,3 +144,11 @@
   .co-modal, .co-done-mark { animation: none; }
   .co-pulse { animation: none; }
 }
+
+.co-bank { display: inline-flex; align-items: center; gap: 8px; }
+.co-banks { justify-content: center; gap: 5px; max-width: 284px; margin-top: 2px; }
+.co-banks li { height: 26px; padding: 0 7px; border-radius: 7px; }
+.co-banks img { max-width: 58px; }
+@media (max-width: 720px) {
+  .co-banks { display: none; }
+}
