@@ -18,13 +18,20 @@ type Audit = {
     originalSha256?: string | null;
     finalSha256?: string | null;
     sender: { name: string; email: string };
+    docTypeLabel?: string;
+    docNumber?: string | null;
+    counterparty?: string | null;
+    verifyCode?: string | null;
+    verifyUrl?: string | null;
   };
+  documents?: { position: number; title?: string | null; stamped?: boolean; originalSha256?: string | null; finalSha256?: string | null }[];
+  cc?: { name: string; email: string }[];
   signers: (Signer & { ip?: string | null; userAgent?: string | null; otpVerifiedAt?: string | null })[];
   events: { id: number; signer?: string | null; event: string; detail?: Record<string, unknown> | null; ip?: string | null; at: string }[];
 };
 
 const EVENT: Record<string, string> = {
-  created: "Tạo yêu cầu ký",
+  created: "Gửi văn bản ký",
   invited: "Gửi email mời ký",
   reminded: "Gửi email nhắc ký",
   viewed: "Mở tài liệu",
@@ -32,10 +39,13 @@ const EVENT: Record<string, string> = {
   otp_verified: "Xác thực email thành công",
   otp_failed: "Nhập sai mã xác thực",
   job_started: "Mở app PDFSign để ký bằng USB Token",
-  signed: "Ký tài liệu",
+  signed: "Ký văn bản",
+  signed_file: "Ký một file bằng USB Token",
+  cert_rejected: "Từ chối chữ ký: chứng thư không đúng MST",
+  expiry_notice: "Nhắc hợp đồng sắp hết hạn",
   declined: "Từ chối ký",
   completed: "Hoàn tất, đủ chữ ký",
-  cancelled: "Người gửi hủy yêu cầu",
+  cancelled: "Người gửi hủy văn bản",
   expired: "Hết hạn ký",
 };
 
@@ -46,7 +56,7 @@ function browser(ua?: string | null): string {
   return [br, os].filter(Boolean).join(" trên ") || ua.slice(0, 60);
 }
 
-/** Printable audit trail of a signing request ("chứng từ ký"). */
+/** Printable audit trail of a signed document ("chứng từ ký"). */
 export default function AuditPage({ owner }: { owner: boolean }) {
   const { id = "", token = "" } = useParams();
   const [a, setA] = useState<Audit | null>(null);
@@ -61,7 +71,8 @@ export default function AuditPage({ owner }: { owner: boolean }) {
   if (error) return <div className="error">{error}</div>;
   if (!a) return <div className="skeleton" style={{ height: 400, maxWidth: 860, margin: "24px auto" }} />;
   const e = a.envelope;
-  const back = owner ? `/yeu-cau-ky/${e.id}` : `/ky/${token}`;
+  const back = owner ? `/van-ban-ky/${e.id}` : `/ky/${token}`;
+  const docs = a.documents ?? [];
 
   return (
     <div className="audit">
@@ -76,18 +87,27 @@ export default function AuditPage({ owner }: { owner: boolean }) {
           <BrandLockup />
           <div>
             <h1>Chứng từ ký</h1>
-            <p>Mã yêu cầu {e.id}</p>
+            <p>
+              {e.docNumber ? `${e.docTypeLabel} số ${e.docNumber}. ` : ""}
+              {e.verifyCode ? `Mã xác minh ${e.verifyCode}` : `Mã ${e.id}`}
+            </p>
           </div>
         </header>
 
         <section>
-          <h2>Tài liệu</h2>
+          <h2>Văn bản</h2>
           <table className="audit-kv">
             <tbody>
               <tr>
                 <th>Tên</th>
                 <td>{e.title}</td>
               </tr>
+              {e.counterparty && (
+                <tr>
+                  <th>Đối tác</th>
+                  <td>{e.counterparty}</td>
+                </tr>
+              )}
               <tr>
                 <th>Người gửi</th>
                 <td>
@@ -109,14 +129,30 @@ export default function AuditPage({ owner }: { owner: boolean }) {
                   <td>{vnDateTime(e.completedAt)}</td>
                 </tr>
               )}
-              <tr>
-                <th>SHA-256 bản gửi đi</th>
-                <td className="audit-hash">{e.originalSha256 || "—"}</td>
-              </tr>
-              {e.finalSha256 && (
+              {e.verifyUrl && (
                 <tr>
-                  <th>SHA-256 bản đã ký</th>
-                  <td className="audit-hash">{e.finalSha256}</td>
+                  <th>Trang xác minh</th>
+                  <td>{e.verifyUrl}</td>
+                </tr>
+              )}
+              {(docs.length ? docs : [{ position: 0, title: null, originalSha256: e.originalSha256, finalSha256: e.finalSha256 }]).map((d) => (
+                <tr key={d.position}>
+                  <th>{docs.length > 1 ? `File ${d.position + 1}: ${d.title}` : "SHA-256"}</th>
+                  <td className="audit-hash">
+                    Bản gửi đi: {d.originalSha256 || "—"}
+                    {d.finalSha256 && (
+                      <>
+                        <br />
+                        Bản đã ký: {d.finalSha256}
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {!!a.cc?.length && (
+                <tr>
+                  <th>Nhận bản sao</th>
+                  <td>{a.cc.map((c) => (c.name && c.name !== c.email ? `${c.name} (${c.email})` : c.email)).join(", ")}</td>
                 </tr>
               )}
             </tbody>
@@ -136,6 +172,15 @@ export default function AuditPage({ owner }: { owner: boolean }) {
                     <th>Email</th>
                     <td>{s.email}</td>
                   </tr>
+                  {(s.org || s.jobTitle) && (
+                    <tr>
+                      <th>Đại diện</th>
+                      <td>
+                        {[s.jobTitle, s.org].filter(Boolean).join(", ")}
+                        {s.taxCode ? `, MST ${s.taxCode}` : ""}
+                      </td>
+                    </tr>
+                  )}
                   <tr>
                     <th>Cách ký</th>
                     <td>{METHOD_LABEL[s.method]}</td>
@@ -205,6 +250,7 @@ export default function AuditPage({ owner }: { owner: boolean }) {
                   <td>
                     {EVENT[ev.event] || ev.event}
                     {ev.event === "signed" && ev.detail?.method ? (ev.detail.method === "digital" ? " (USB Token)" : " (điện tử)") : ""}
+                    {ev.event === "signed_file" && typeof ev.detail?.file === "number" ? ` ${ev.detail.file + 1}` : ""}
                   </td>
                   <td>{ev.signer || (ev.event === "created" || ev.event === "cancelled" ? e.sender.name : "Hệ thống")}</td>
                   <td>{ev.ip || ""}</td>
@@ -214,7 +260,7 @@ export default function AuditPage({ owner }: { owner: boolean }) {
           </table>
         </section>
         <footer className="audit-foot">
-          Chứng từ do PDFSign (pdfsign.vn) lập từ nhật ký hệ thống. Chữ ký điện tử được gắn vào tài liệu bằng chữ ký số của nền tảng PDFSign kèm email đã xác thực; chữ ký bằng USB Token do chứng thư số của người ký tạo. Kiểm tra tính toàn vẹn của file tại pdfsign.vn/verify.
+          Chứng từ do PDFSign (pdfsign.vn) lập từ nhật ký hệ thống. Chữ ký điện tử được gắn vào văn bản bằng chữ ký số của nền tảng PDFSign kèm email đã xác thực và dấu thời gian; chữ ký bằng USB Token do chứng thư số của người ký tạo. Kiểm tra văn bản tại trang xác minh ở trên hoặc kiểm tra chữ ký tại pdfsign.vn/verify.
         </footer>
       </article>
     </div>

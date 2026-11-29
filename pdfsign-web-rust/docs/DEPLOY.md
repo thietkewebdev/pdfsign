@@ -87,19 +87,37 @@ Plans: `free` | `personal` | `business` | `unlimited`.
 
 Or open `/admin` when logged in as a user with `role=ADMIN`.
 
-## Signing requests (yêu cầu ký)
+## Signed documents (văn bản ký, Sổ văn bản)
 
-Senders invite signers by email (`/yeu-cau-ky`); each signer opens `/ky/{link}`.
-Token signers sign through the PDFSign desktop app; electronic signers confirm an email OTP
-and draw their signature, which the server seals with the **platform e-signature key**:
+Senders send contracts, appendices, quotes and minutes for signing (`/van-ban-ky`, old
+`/yeu-cau-ky` links redirect); each signer opens `/ky/{link}`; anyone with the code opens the
+public verification page `/xm/{CODE}`.
 
-- Default: a self-signed RSA key "PDFSign E-Signature" is generated on first use in
-  `STORAGE_DIR/keys/esign.key.pem` + `esign.cert.pem` (key file mode 600). **Back up this folder**
-  together with `documents/`; losing it only affects future signatures, not existing PDFs.
-- Optional: `ESIGN_KEY_FILE` / `ESIGN_CERT_FILE` (PEM, PKCS#8 key) to use an organisation
-  certificate issued by a CA, so Adobe shows the seal as trusted.
-- Needs DigiMail (invites, OTP, reminders). Reminders every 48 h (max 3) and expiry run hourly.
-- Plans: Pro uses one monthly file per request; Free can send 1 request a month.
+- Each document gets a type, an automatic number per type and year (`HĐ-2026-0001`,
+  `BBNT-2026-0001`…) or a manual one, and an 8-character verification code. Unless the sender
+  turns it off, every page gets a small footer (number, code, link, page) and the last page a QR
+  code **before** anyone signs (files that already carry a signature are left untouched).
+- One document can hold up to 10 PDFs. An electronic signer verifies the OTP once and signs all
+  their files; a token signer signs file by file in the desktop app.
+- A signer can be declared as acting for an organisation (name, tax code, title). For token
+  signers with a tax code, the server refuses (422 `CERT_TAX_MISMATCH`) a signature whose
+  certificate does not contain that tax code; nothing is stored and the signer can retry with
+  the right token.
+- Electronic signatures are sealed with the **platform e-signature key** and timestamped:
+  - Default key: self-signed RSA "PDFSign E-Signature", generated on first use in
+    `STORAGE_DIR/keys/esign.key.pem` + `esign.cert.pem` (mode 600). **Back up this folder**
+    together with `documents/` and `branding/`.
+  - Optional `ESIGN_KEY_FILE` / `ESIGN_CERT_FILE` (PEM, PKCS#8 key): an organisation certificate
+    issued by a CA, so Adobe shows the seal as trusted.
+  - Timestamp authority: `TSA_URL` if set, else `http://timestamp.digicert.com`. When the
+    document is complete every file also gets a document timestamp. If the TSA cannot be
+    reached, signing still works without a timestamp. `ESIGN_TIMESTAMP=0` turns this off.
+- Copy recipients (CC) get the finished files by email. Contracts with an expiry date get
+  reminders to the sender 30 and 7 days before (hourly job).
+- Pro: company logo shown on the signing and verification pages (`branding/` in storage).
+- Plans: each file counts as one monthly file; Free can send 1 document a month and finished
+  files stay 30 days; Pro keeps them.
+- Needs DigiMail (invites, OTP, reminders, CC). Signer reminders every 48 h (max 3).
 
 ## Automatic payment (SePay)
 

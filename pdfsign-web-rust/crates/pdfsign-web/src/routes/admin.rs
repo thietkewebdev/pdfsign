@@ -745,7 +745,8 @@ pub async fn document_versions(
     Path(public_id): Path<String>,
 ) -> AppResult<Json<Value>> {
     require_admin(&state, &jar, &headers).await?;
-    let doc: Option<(String, Option<String>, String, Option<DateTime<Utc>>, Option<String>)> = sqlx::query_as(
+    type DocRow = (String, Option<String>, String, Option<DateTime<Utc>>, Option<String>);
+    let doc: Option<DocRow> = sqlx::query_as(
         r#"SELECT d.id, d.title, d.status, d.purged_at, u.email FROM documents d
            LEFT JOIN users u ON u.id = d.user_id WHERE d.public_id = $1"#,
     )
@@ -799,7 +800,8 @@ pub async fn document_file(
 ) -> AppResult<axum::response::Response> {
     use axum::response::IntoResponse;
     let actor = require_admin(&state, &jar, &headers).await?;
-    let doc: Option<(String, Option<String>, String, Option<DateTime<Utc>>)> =
+    type DocRow4 = (String, Option<String>, String, Option<DateTime<Utc>>);
+    let doc: Option<DocRow4> =
         sqlx::query_as("SELECT id, title, status, purged_at FROM documents WHERE public_id = $1")
             .bind(&public_id)
             .fetch_optional(&state.db)

@@ -42,6 +42,8 @@ env:
   SEPAY_BANK_ACCOUNT: "0123456789"
   SEPAY_BANK_CODE: MBBank
   SEPAY_ACCOUNT_NAME: CONG TY DIGITECH
+  # Signed documents: no live timestamp authority in tests
+  ESIGN_TIMESTAMP: "0"
 
 jobs:
   linux:
@@ -109,7 +111,7 @@ jobs:
         run: bash pdfsign-web-rust/scripts/test-auth-mail.sh
       - name: Plans (Free/Pro, storage, file retention, grace period)
         run: bash pdfsign-web-rust/scripts/test-plans.sh
-      - name: Signing requests (email invite, OTP e-signature, token signature)
+      - name: Signed documents (numbering, QR verify, multi-file, OTP e-signature, token + tax code, bộ hồ sơ)
         run: bash pdfsign-web-rust/scripts/test-envelopes.sh
       - name: Automatic payment (SePay VietQR webhook)
         run: bash pdfsign-web-rust/scripts/test-sepay.sh

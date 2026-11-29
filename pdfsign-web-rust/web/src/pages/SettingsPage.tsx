@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, type User } from "../api";
 import { checkoutEnabled, useCheckoutEnabled } from "../checkout";
+import BrandingCard from "../components/BrandingCard";
 import ContactPlanModal from "../components/ContactPlanModal";
 import { BillingPeriod, CONTACT_PLAN, formatBytes, formatVnd, periodSuffix, Plan, planLabel, PLANS, priceFor, YEARLY_BONUS } from "../plans";
 import { HOME_FACTS } from "../homeContent";
@@ -180,6 +181,7 @@ export default function SettingsPage({ user, onUser }: { user: User; onUser?: (u
             </div>
           </dl>
         </section>
+        <BrandingCard plan={plan} />
       </div>
 
       <section className="bill-plans" aria-labelledby="bill-upgrade">

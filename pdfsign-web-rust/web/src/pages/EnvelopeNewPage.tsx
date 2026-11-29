@@ -3,24 +3,40 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError, Doc, uploadPdf, type User } from "../api";
 import Icon from "../components/Icon";
 import PdfPages, { clampRect, PageBox, Rect } from "../components/PdfPages";
-import { Box, Envelope, METHOD_LABEL, SIGNER_COLORS, SignMethod } from "../envelopes";
+import { Box, DOC_TYPES, DocType, Envelope, isContract, METHOD_LABEL, SIGN_BASE, SIGNER_COLORS, SignMethod, vnd } from "../envelopes";
 import { useToast } from "../toast";
 import "../envelopes.css";
 
-type Draft = { key: string; name: string; email: string; method: SignMethod; boxes: Box[] };
-type Step = 1 | 2 | 3 | 4;
+type Draft = { key: string; name: string; email: string; method: SignMethod; org: string; taxCode: string; jobTitle: string; forOrg: boolean; boxes: Box[] };
+type Cc = { key: string; name: string; email: string };
+type PickedFile = { publicId: string; title: string };
+type Step = 1 | 2 | 3 | 4 | 5;
 
 const STEPS: { n: Step; label: string }[] = [
   { n: 1, label: "Tài liệu" },
-  { n: 2, label: "Người ký" },
-  { n: 3, label: "Vị trí ký" },
-  { n: 4, label: "Gửi" },
+  { n: 2, label: "Thông tin" },
+  { n: 3, label: "Người ký" },
+  { n: 4, label: "Vị trí ký" },
+  { n: 5, label: "Gửi" },
 ];
 const BOX_W = 0.3;
 const BOX_H = 0.09;
+const MAX_FILES = 10;
 let seq = 1;
-const newSigner = (p: Partial<Draft> = {}): Draft => ({ key: `s${seq++}`, name: "", email: "", method: "electronic", boxes: [], ...p });
+const newSigner = (p: Partial<Draft> = {}): Draft => ({
+  key: `s${seq++}`,
+  name: "",
+  email: "",
+  method: "electronic",
+  org: "",
+  taxCode: "",
+  jobTitle: "",
+  forOrg: false,
+  boxes: [],
+  ...p,
+});
 const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim());
+const taxOk = (t: string) => /^(\d{10}|\d{12}|\d{10}-\d{3})$/.test(t.trim());
 
 export default function EnvelopeNewPage({ user }: { user: User }) {
   const nav = useNavigate();
@@ -28,15 +44,30 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
   const [sp] = useSearchParams();
   const [step, setStep] = useState<Step>(1);
   const [docs, setDocs] = useState<Doc[] | null>(null);
-  const [doc, setDoc] = useState<{ publicId: string; title: string } | null>(null);
+  const [files, setFiles] = useState<PickedFile[]>([]);
   const [uploading, setUploading] = useState<number | null>(null);
+  // Details
+  const [docType, setDocType] = useState<DocType>((sp.get("type") as DocType) || "hop_dong");
+  const [autoNumber, setAutoNumber] = useState(true);
+  const [docNumber, setDocNumber] = useState("");
   const [title, setTitle] = useState("");
+  const [counterparty, setCounterparty] = useState("");
+  const [value, setValue] = useState("");
+  const [effective, setEffective] = useState("");
+  const [expiry, setExpiry] = useState("");
+  const [parentId, setParentId] = useState(sp.get("parent") || "");
+  const [contracts, setContracts] = useState<Envelope[]>([]);
+  const [stamp, setStamp] = useState(true);
   const [message, setMessage] = useState("");
   const [days, setDays] = useState(14);
+  // People
   const [signers, setSigners] = useState<Draft[]>([newSigner()]);
+  const [cc, setCc] = useState<Cc[]>([]);
+  // Placement
   const [active, setActive] = useState<string>("");
+  const [fileIdx, setFileIdx] = useState(0);
   const [selectedBox, setSelectedBox] = useState<string | null>(null);
-  const [numPages, setNumPages] = useState(0);
+  const [numPages, setNumPages] = useState<Record<number, number>>({});
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<{ msg: string; upgrade?: boolean } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -47,28 +78,43 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
         setDocs(r.documents);
         const pre = sp.get("doc");
         const d = pre && r.documents.find((x) => x.publicId === pre);
-        if (d) pick(d.publicId, d.title || "Tài liệu");
+        if (d) addFile(d.publicId, d.title || "Tài liệu");
       })
       .catch(() => setDocs([]));
+    api<{ envelopes: Envelope[] }>("/envelopes?type=hop_dong")
+      .then((r) => setContracts(r.envelopes.filter((e) => e.status === "completed" || e.status === "in_progress")))
+      .catch(() => setContracts([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function pick(publicId: string, t: string) {
-    setDoc({ publicId, title: t });
+  function addFile(publicId: string, t: string) {
+    setFiles((fs) => (fs.some((f) => f.publicId === publicId) || fs.length >= MAX_FILES ? fs : [...fs, { publicId, title: t }]));
     setTitle((cur) => cur || t.replace(/\.pdf$/i, ""));
-    setSigners((ss) => ss.map((s) => ({ ...s, boxes: [] })));
-    setStep(2);
+  }
+  function removeFile(i: number) {
+    setFiles((fs) => fs.filter((_, k) => k !== i));
+    // Boxes point at file positions: drop the removed file's, shift the rest.
+    setSigners((ss) =>
+      ss.map((s) => ({
+        ...s,
+        boxes: s.boxes.filter((b) => (b.doc ?? 0) !== i).map((b) => ((b.doc ?? 0) > i ? { ...b, doc: (b.doc ?? 0) - 1 } : b)),
+      })),
+    );
+    setFileIdx(0);
   }
 
-  async function upload(f: File) {
-    try {
-      setUploading(0);
-      const r = await uploadPdf(f, setUploading);
-      pick(r.publicId, r.title || f.name);
-    } catch (e) {
-      toast.push(e instanceof Error ? e.message : "Tải lên lỗi", "err");
-    } finally {
-      setUploading(null);
+  async function upload(list: FileList | null) {
+    const room = MAX_FILES - files.length;
+    for (const f of Array.from(list ?? []).slice(0, room)) {
+      try {
+        setUploading(0);
+        const r = await uploadPdf(f, setUploading);
+        addFile(r.publicId, r.title || f.name);
+      } catch (e) {
+        toast.push(e instanceof Error ? e.message : "Tải lên lỗi", "err");
+      } finally {
+        setUploading(null);
+      }
     }
   }
 
@@ -83,6 +129,11 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
       return out;
     });
 
+  const contract = isContract(docType);
+  const typeInfo = DOC_TYPES.find((t) => t.id === docType)!;
+  const valueNum = value.replace(/\D/g, "") ? Number(value.replace(/\D/g, "")) : null;
+  const step2Ok = title.trim() !== "" && (autoNumber || docNumber.trim() !== "") && !(contract && effective && expiry && expiry < effective);
+
   const signerErrors = useMemo(() => {
     const seen = new Set<string>();
     return signers.map((s) => {
@@ -91,39 +142,58 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
       const e = s.email.trim().toLowerCase();
       if (seen.has(e)) return "Email bị trùng";
       seen.add(e);
+      if (s.forOrg && !s.org.trim()) return "Nhập tên tổ chức";
+      if (s.forOrg && s.taxCode.trim() && !taxOk(s.taxCode)) return "MST gồm 10 số, hoặc 10 số-3 số cho chi nhánh";
       return "";
     });
   }, [signers]);
-  const step2Ok = title.trim() !== "" && signers.length > 0 && signerErrors.every((e) => !e);
-  const step3Ok = signers.every((s) => s.boxes.length > 0);
+  const ccErrors = cc.map((c) => (c.email.trim() && !emailOk(c.email) ? "Email chưa đúng" : ""));
+  const step3Ok = signers.length > 0 && signerErrors.every((e) => !e) && ccErrors.every((e) => !e);
+  const fileHasBox = files.map((_, i) => signers.some((s) => s.boxes.some((b) => (b.doc ?? 0) === i)));
+  const step4Ok = signers.every((s) => s.boxes.length > 0) && fileHasBox.every(Boolean);
 
   function goPlace() {
-    // Start everyone with one box near the bottom of the last page.
+    // Start everyone with one box near the bottom of the last page of every file.
     setSigners((ss) =>
       ss.map((s, i) =>
         s.boxes.length
           ? s
-          : { ...s, boxes: [{ page: "LAST", rectPct: { x: i % 2 === 0 ? 0.06 : 0.6, y: 0.06 + Math.floor(i / 2) * (BOX_H + 0.03), w: BOX_W, h: BOX_H } }] },
+          : {
+              ...s,
+              boxes: files.map((_, d) => ({
+                doc: d,
+                page: "LAST" as const,
+                rectPct: { x: i % 2 === 0 ? 0.06 : 0.6, y: 0.06 + Math.floor(i / 2) * (BOX_H + 0.03), w: BOX_W, h: BOX_H },
+              })),
+            },
       ),
     );
     setActive((a) => a || signers[0]?.key || "");
-    setStep(3);
+    setStep(4);
   }
 
   const boxes: PageBox[] = signers.flatMap((s, i) =>
-    s.boxes.map((b, j) => ({
-      key: `${s.key}:${j}`,
-      page: b.page,
-      rect: b.rectPct,
-      color: color(i),
-      label: s.name || `Người ký ${i + 1}`,
-      editable: true,
-    })),
+    s.boxes
+      .map((b, j) => ({ b, j }))
+      .filter(({ b }) => (b.doc ?? 0) === fileIdx)
+      .map(({ b, j }) => ({
+        key: `${s.key}:${j}`,
+        page: b.page,
+        rect: b.rectPct,
+        color: color(i),
+        label: s.name || `Người ký ${i + 1}`,
+        editable: true,
+      })),
   );
 
   function changeBox(key: string, rect: Rect, page: number) {
     const [sk, j] = key.split(":");
-    setSigners((ss) => ss.map((s) => (s.key === sk ? { ...s, boxes: s.boxes.map((b, k) => (k === Number(j) ? { page: b.page === "LAST" && page === numPages ? "LAST" : page, rectPct: rect } : b)) } : s)));
+    const last = numPages[fileIdx];
+    setSigners((ss) =>
+      ss.map((s) =>
+        s.key === sk ? { ...s, boxes: s.boxes.map((b, k) => (k === Number(j) ? { ...b, page: b.page === "LAST" && page === last ? "LAST" : page, rectPct: rect } : b)) } : s,
+      ),
+    );
   }
   function removeBox(key: string) {
     const [sk, j] = key.split(":");
@@ -133,32 +203,48 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
   function addBox(page: number, x: number, y: number) {
     const s = signers.find((d) => d.key === active);
     if (!s) return;
-    if (s.boxes.length >= 10) {
-      toast.push("Mỗi người tối đa 10 ô ký", "err");
+    if (s.boxes.length >= 20) {
+      toast.push("Mỗi người tối đa 20 ô ký", "err");
       return;
     }
     const rect = clampRect({ x: x - BOX_W / 2, y: y - BOX_H / 2, w: BOX_W, h: BOX_H });
-    update(s.key, { boxes: [...s.boxes, { page, rectPct: rect }] });
+    update(s.key, { boxes: [...s.boxes, { doc: fileIdx, page, rectPct: rect }] });
     setSelectedBox(`${s.key}:${s.boxes.length}`);
   }
 
   async function send() {
-    if (!doc) return;
     setSending(true);
     setError(null);
     try {
       const env = await api<Envelope>("/envelopes", {
         method: "POST",
         body: JSON.stringify({
-          documentId: doc.publicId,
+          documentIds: files.map((f) => f.publicId),
           title: title.trim(),
+          docType,
+          docNumber: autoNumber ? undefined : docNumber.trim(),
+          counterparty: counterparty.trim() || undefined,
+          valueVnd: contract ? valueNum ?? undefined : undefined,
+          effectiveDate: effective || undefined,
+          expiryDate: contract ? expiry || undefined : undefined,
+          parentId: parentId || undefined,
+          stamp,
           message: message.trim() || undefined,
           expiresDays: days,
-          signers: signers.map((s) => ({ name: s.name.trim(), email: s.email.trim(), method: s.method, boxes: s.boxes })),
+          cc: cc.filter((c) => c.email.trim()).map((c) => ({ name: c.name.trim() || undefined, email: c.email.trim() })),
+          signers: signers.map((s) => ({
+            name: s.name.trim(),
+            email: s.email.trim(),
+            method: s.method,
+            org: s.forOrg ? s.org.trim() : undefined,
+            taxCode: s.forOrg ? s.taxCode.trim() || undefined : undefined,
+            jobTitle: s.jobTitle.trim() || undefined,
+            boxes: s.boxes,
+          })),
         }),
       });
-      toast.push(`Đã gửi email mời ${env.signers[0]?.name} ký`, "ok");
-      nav(`/yeu-cau-ky/${env.id}`);
+      toast.push(`Đã gửi ${env.docNumber}, mời ${env.signers[0]?.name} ký`, "ok");
+      nav(`${SIGN_BASE}/${env.id}`);
     } catch (e) {
       const upgrade = e instanceof ApiError && (e.code === "ENVELOPE_LIMIT" || e.code === "PLAN_QUOTA_REACHED");
       setError({ msg: e instanceof Error ? e.message : "Không gửi được", upgrade });
@@ -167,20 +253,19 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
     }
   }
 
+  const canGo = (n: Step) =>
+    n <= step || (n === 2 && files.length > 0) || (n === 3 && files.length > 0 && step2Ok) || (n === 4 && files.length > 0 && step2Ok && step3Ok) || (n === 5 && files.length > 0 && step2Ok && step3Ok && step4Ok);
+
   return (
     <div className="env env-new">
-      <Link to="/yeu-cau-ky" className="env-back">
-        ← Yêu cầu ký
+      <Link to={SIGN_BASE} className="env-back">
+        ← Sổ văn bản
       </Link>
-      <h1 className="h1">Gửi yêu cầu ký</h1>
+      <h1 className="h1">Gửi văn bản ký</h1>
       <ol className="env-stepper">
         {STEPS.map((s) => (
           <li key={s.n} className={step === s.n ? "is-on" : step > s.n ? "is-done" : ""}>
-            <button
-              type="button"
-              disabled={s.n > step && !(s.n === 2 && doc) && !(s.n === 3 && step2Ok) && !(s.n === 4 && step2Ok && step3Ok)}
-              onClick={() => (s.n === 3 ? goPlace() : setStep(s.n))}
-            >
+            <button type="button" disabled={!canGo(s.n)} onClick={() => (s.n === 4 ? goPlace() : setStep(s.n))}>
               <span>{step > s.n ? <Icon name="check" size={13} /> : s.n}</span>
               {s.label}
             </button>
@@ -190,57 +275,190 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
 
       {step === 1 && (
         <section className="card card-pad">
-          <h2 className="h3">Chọn tài liệu cần ký</h2>
-          <div
-            className="env-drop"
-            role="button"
-            tabIndex={0}
-            onClick={() => fileInput.current?.click()}
-            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && fileInput.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              const f = e.dataTransfer.files?.[0];
-              if (f) void upload(f);
-            }}
-          >
-            <Icon name="upload" size={22} />
-            <strong>{uploading != null ? `Đang tải lên ${Math.round(uploading * 100)}%` : "Tải PDF mới lên"}</strong>
-            <span className="muted">Kéo thả hoặc bấm để chọn, tối đa 50MB</span>
-            <input ref={fileInput} type="file" accept="application/pdf" hidden onChange={(e) => e.target.files?.[0] && void upload(e.target.files[0])} />
-          </div>
-          {docs && docs.length > 0 && (
+          <h2 className="h3">File cần ký</h2>
+          <p className="tiny">Một văn bản có thể gồm nhiều file, VD hợp đồng kèm phụ lục. Người ký xác thực một lần là ký được tất cả.</p>
+          {files.length > 0 && (
+            <ol className="env-files">
+              {files.map((f, i) => (
+                <li key={f.publicId}>
+                  <Icon name="file" size={16} />
+                  <span>{f.title}</span>
+                  <button type="button" className="icon-btn" aria-label={`Bỏ ${f.title}`} onClick={() => removeFile(i)}>
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+          {files.length < MAX_FILES && (
+            <div
+              className="env-drop"
+              role="button"
+              tabIndex={0}
+              onClick={() => fileInput.current?.click()}
+              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && fileInput.current?.click()}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                void upload(e.dataTransfer.files);
+              }}
+            >
+              <Icon name="upload" size={22} />
+              <strong>{uploading != null ? `Đang tải lên ${Math.round(uploading * 100)}%` : files.length ? "Thêm file PDF" : "Tải PDF lên"}</strong>
+              <span className="muted">Kéo thả hoặc bấm để chọn, mỗi file tối đa 50MB</span>
+              <input ref={fileInput} type="file" accept="application/pdf" multiple hidden onChange={(e) => void upload(e.target.files)} />
+            </div>
+          )}
+          {docs && docs.filter((d) => !files.some((f) => f.publicId === d.publicId)).length > 0 && (
             <>
               <h3 className="env-sub">Hoặc chọn file đã tải lên</h3>
               <ul className="env-docs">
-                {docs.slice(0, 30).map((d) => (
-                  <li key={d.id}>
-                    <button type="button" onClick={() => pick(d.publicId, d.title || "Tài liệu")}>
-                      <Icon name="file" size={16} />
-                      <span>{d.title || d.publicId}</span>
-                      <span className="muted">v{d.version}</span>
-                    </button>
-                  </li>
-                ))}
+                {docs
+                  .filter((d) => !files.some((f) => f.publicId === d.publicId))
+                  .slice(0, 30)
+                  .map((d) => (
+                    <li key={d.id}>
+                      <button type="button" disabled={files.length >= MAX_FILES} onClick={() => addFile(d.publicId, d.title || "Tài liệu")}>
+                        <Icon name="file" size={16} />
+                        <span>{d.title || d.publicId}</span>
+                        <span className="muted">v{d.version}</span>
+                      </button>
+                    </li>
+                  ))}
               </ul>
             </>
           )}
+          <div className="env-nav">
+            <span />
+            <button type="button" className="btn btn-primary" disabled={!files.length} onClick={() => setStep(2)}>
+              Tiếp: thông tin văn bản
+            </button>
+          </div>
         </section>
       )}
 
       {step === 2 && (
         <section className="card card-pad">
           <div className="env-field">
-            <label htmlFor="env-title">Tên tài liệu trong email</label>
-            <input id="env-title" className="input" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder="VD: Hợp đồng dịch vụ số 12/2026" />
+            <span className="env-label" id="env-type-l">
+              Loại văn bản
+            </span>
+            <div className="env-types" role="radiogroup" aria-labelledby="env-type-l">
+              {DOC_TYPES.map((t) => (
+                <button key={t.id} type="button" role="radio" aria-checked={docType === t.id} className={docType === t.id ? "on" : ""} onClick={() => setDocType(t.id)}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <h2 className="h3 env-sub">Người ký, ký lần lượt theo thứ tự</h2>
+          <div className="env-grid2">
+            <div className="env-field">
+              <label htmlFor="env-title">Tên văn bản</label>
+              <input id="env-title" className="input" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder="VD: Hợp đồng cung cấp dịch vụ phần mềm" />
+            </div>
+            <div className="env-field">
+              <label htmlFor="env-num">Số văn bản</label>
+              <div className="env-num">
+                <select className="input" aria-label="Cách đánh số" value={autoNumber ? "auto" : "manual"} onChange={(e) => setAutoNumber(e.target.value === "auto")}>
+                  <option value="auto">Tự đánh số</option>
+                  <option value="manual">Tự nhập</option>
+                </select>
+                {autoNumber ? (
+                  <span className="env-num-preview">
+                    {typeInfo.prefix}-{new Date().getFullYear()}-xxxx
+                  </span>
+                ) : (
+                  <input id="env-num" className="input" value={docNumber} maxLength={60} onChange={(e) => setDocNumber(e.target.value)} placeholder="VD: 12/2026/HĐDV-AP" />
+                )}
+              </div>
+            </div>
+            <div className="env-field">
+              <label htmlFor="env-cp">Đối tác</label>
+              <input id="env-cp" className="input" value={counterparty} maxLength={200} onChange={(e) => setCounterparty(e.target.value)} placeholder="Tên công ty hoặc người ký phía bên kia" />
+            </div>
+            {contract && (
+              <div className="env-field">
+                <label htmlFor="env-val">Giá trị hợp đồng (đồng)</label>
+                <input
+                  id="env-val"
+                  className="input"
+                  inputMode="numeric"
+                  value={valueNum != null ? valueNum.toLocaleString("vi-VN") : ""}
+                  onChange={(e) => setValue(e.target.value)}
+                  placeholder="Không bắt buộc"
+                />
+              </div>
+            )}
+            <div className="env-field">
+              <label htmlFor="env-eff">Ngày hiệu lực</label>
+              <input id="env-eff" type="date" className="input" value={effective} onChange={(e) => setEffective(e.target.value)} />
+            </div>
+            {contract && (
+              <div className="env-field">
+                <label htmlFor="env-exp">Ngày hết hạn</label>
+                <input id="env-exp" type="date" className="input" value={expiry} min={effective || undefined} onChange={(e) => setExpiry(e.target.value)} />
+                <span className="tiny">PDFSign nhắc bạn trước 30 ngày và 7 ngày.</span>
+              </div>
+            )}
+          </div>
+          {contract && effective && expiry && expiry < effective && <p className="env-err">Ngày hết hạn phải sau ngày hiệu lực.</p>}
+          {docType !== "hop_dong" && (
+            <div className="env-field">
+              <label htmlFor="env-parent">Thuộc hợp đồng (bộ hồ sơ)</label>
+              <select id="env-parent" className="input" value={parentId} onChange={(e) => setParentId(e.target.value)}>
+                <option value="">Không gắn với hợp đồng nào</option>
+                {contracts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.docNumber ? `${c.docNumber}: ` : ""}
+                    {c.title}
+                  </option>
+                ))}
+              </select>
+              <span className="tiny">Biên bản, phụ lục gắn vào hợp đồng sẽ nằm chung một bộ hồ sơ để tra lại.</span>
+            </div>
+          )}
+          <label className="env-check">
+            <input type="checkbox" checked={stamp} onChange={(e) => setStamp(e.target.checked)} />
+            <span>
+              <b>In số văn bản và mã QR xác minh lên file.</b> Dòng nhỏ ở chân mỗi trang, mã QR ở trang cuối. Ai cầm bản in hay file đều quét được để kiểm tra văn bản thật trên PDFSign.
+            </span>
+          </label>
+          <div className="env-row2">
+            <div className="env-field">
+              <label htmlFor="env-msg">Lời nhắn trong email (không bắt buộc)</label>
+              <textarea id="env-msg" className="input" rows={3} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="VD: Anh chị xem điều 3 về thanh toán và ký giúp em trong tuần này." />
+            </div>
+            <div className="env-field">
+              <label htmlFor="env-days">Hạn ký</label>
+              <select id="env-days" className="input" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+                {[3, 7, 14, 30].map((d) => (
+                  <option key={d} value={d}>
+                    {d} ngày
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="env-nav">
+            <button type="button" className="btn btn-ghost" onClick={() => setStep(1)}>
+              Quay lại
+            </button>
+            <button type="button" className="btn btn-primary" disabled={!step2Ok} onClick={() => setStep(3)}>
+              Tiếp: người ký
+            </button>
+          </div>
+        </section>
+      )}
+
+      {step === 3 && (
+        <section className="card card-pad">
+          <h2 className="h3">Người ký, ký lần lượt theo thứ tự</h2>
           <ul className="env-signers">
             {signers.map((s, i) => (
               <li key={s.key} style={{ ["--c" as string]: color(i) }}>
                 <span className="env-step">{i + 1}</span>
                 <div className="env-signer-fields">
-                  <input className="input" aria-label={`Họ tên người ký ${i + 1}`} placeholder="Họ tên hoặc tên công ty" value={s.name} onChange={(e) => update(s.key, { name: e.target.value })} />
+                  <input className="input" aria-label={`Họ tên người ký ${i + 1}`} placeholder="Họ tên người ký" value={s.name} onChange={(e) => update(s.key, { name: e.target.value })} />
                   <input className="input" aria-label={`Email người ký ${i + 1}`} type="email" placeholder="email@congty.vn" value={s.email} onChange={(e) => update(s.key, { email: e.target.value })} />
                   <div className="seg env-method" role="group" aria-label="Cách ký">
                     {(["digital", "electronic"] as SignMethod[]).map((m) => (
@@ -249,6 +467,18 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
                       </button>
                     ))}
                   </div>
+                  <label className="env-check env-org-toggle">
+                    <input type="checkbox" checked={s.forOrg} onChange={(e) => update(s.key, { forOrg: e.target.checked })} />
+                    <span>Ký thay mặt tổ chức</span>
+                  </label>
+                  {s.forOrg && (
+                    <div className="env-org">
+                      <input className="input" aria-label="Tên tổ chức" placeholder="Tên công ty" value={s.org} onChange={(e) => update(s.key, { org: e.target.value })} />
+                      <input className="input" aria-label="Mã số thuế" inputMode="numeric" placeholder="Mã số thuế" value={s.taxCode} onChange={(e) => update(s.key, { taxCode: e.target.value })} />
+                      <input className="input" aria-label="Chức vụ" placeholder="Chức vụ, VD Giám đốc" value={s.jobTitle} onChange={(e) => update(s.key, { jobTitle: e.target.value })} />
+                      {s.method === "digital" && s.taxCode.trim() && <span className="tiny">PDFSign chỉ nhận chữ ký từ USB Token có đúng MST này.</span>}
+                    </div>
+                  )}
                   {signerErrors[i] && (s.name || s.email) && <span className="env-err">{signerErrors[i]}</span>}
                 </div>
                 <div className="env-signer-tools">
@@ -276,75 +506,89 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
             )}
           </div>
           <p className="tiny env-method-help">
-            <b>USB Token:</b> chữ ký số có giá trị pháp lý cao nhất, người ký cần token và app PDFSign cho Windows. <b>Ký điện tử OTP:</b> ai cũng ký được trên điện thoại hay máy tính, xác thực bằng mã gửi về email.
+            <b>USB Token:</b> chữ ký số, giá trị pháp lý cao nhất, người ký cần token và app PDFSign cho Windows. <b>Ký điện tử OTP:</b> ai cũng ký được trên điện thoại hay máy tính, xác thực bằng mã gửi về email.
           </p>
-          <div className="env-row2">
-            <div className="env-field">
-              <label htmlFor="env-msg">Lời nhắn trong email (không bắt buộc)</label>
-              <textarea id="env-msg" className="input" rows={3} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="VD: Anh chị xem điều 3 về thanh toán và ký giúp em trong tuần này." />
+
+          <h2 className="h3 env-sub">Gửi bản sao khi ký xong</h2>
+          <p className="tiny">Kế toán, pháp chế hay người cần lưu: không phải ký, nhận file đã ký đầy đủ qua email.</p>
+          {cc.map((c, i) => (
+            <div key={c.key} className="env-cc">
+              <input className="input" aria-label="Tên người nhận bản sao" placeholder="Tên (không bắt buộc)" value={c.name} onChange={(e) => setCc((l) => l.map((x) => (x.key === c.key ? { ...x, name: e.target.value } : x)))} />
+              <input className="input" type="email" aria-label="Email người nhận bản sao" placeholder="email@congty.vn" value={c.email} onChange={(e) => setCc((l) => l.map((x) => (x.key === c.key ? { ...x, email: e.target.value } : x)))} />
+              <button type="button" className="icon-btn" aria-label="Bỏ người nhận" onClick={() => setCc((l) => l.filter((x) => x.key !== c.key))}>
+                ×
+              </button>
+              {ccErrors[i] && <span className="env-err">{ccErrors[i]}</span>}
             </div>
-            <div className="env-field">
-              <label htmlFor="env-days">Hạn ký</label>
-              <select id="env-days" className="input" value={days} onChange={(e) => setDays(Number(e.target.value))}>
-                {[3, 7, 14, 30].map((d) => (
-                  <option key={d} value={d}>
-                    {d} ngày
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+          ))}
+          <button type="button" className="btn btn-ghost btn-sm" disabled={cc.length >= 10} onClick={() => setCc((l) => [...l, { key: `c${seq++}`, name: "", email: "" }])}>
+            + Thêm người nhận bản sao
+          </button>
           <div className="env-nav">
-            <button type="button" className="btn btn-ghost" onClick={() => setStep(1)}>
+            <button type="button" className="btn btn-ghost" onClick={() => setStep(2)}>
               Quay lại
             </button>
-            <button type="button" className="btn btn-primary" disabled={!step2Ok} onClick={goPlace}>
+            <button type="button" className="btn btn-primary" disabled={!step3Ok} onClick={goPlace}>
               Tiếp: đặt vị trí ký
             </button>
           </div>
         </section>
       )}
 
-      {step === 3 && doc && (
+      {step === 4 && files.length > 0 && (
         <section className="env-place">
           <aside className="card card-pad env-place-side">
             <h2 className="h3">Đặt ô ký cho từng người</h2>
-            <p className="tiny">Chọn người, rồi bấm vào chỗ cần ký trên tài liệu để thêm ô. Kéo ô để di chuyển, kéo góc để đổi cỡ.</p>
+            <p className="tiny">Chọn người, rồi bấm vào chỗ cần ký trên file để thêm ô. Kéo ô để di chuyển, kéo góc để đổi cỡ.</p>
             <ul className="env-pick">
-              {signers.map((s, i) => (
-                <li key={s.key}>
-                  <button type="button" className={active === s.key ? "on" : ""} style={{ ["--c" as string]: color(i) }} onClick={() => setActive(s.key)}>
-                    <span className="env-step">{i + 1}</span>
-                    <span className="env-pick-name">
-                      {s.name}
-                      <small>
-                        {s.boxes.length ? `${s.boxes.length} ô ký` : "Chưa có ô ký"}, {s.method === "digital" ? "USB Token" : "OTP"}
-                      </small>
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {signers.map((s, i) => {
+                const here = s.boxes.filter((b) => (b.doc ?? 0) === fileIdx).length;
+                return (
+                  <li key={s.key}>
+                    <button type="button" className={active === s.key ? "on" : ""} style={{ ["--c" as string]: color(i) }} onClick={() => setActive(s.key)}>
+                      <span className="env-step">{i + 1}</span>
+                      <span className="env-pick-name">
+                        {s.name}
+                        <small>
+                          {here ? `${here} ô ở file này` : "Chưa có ô ở file này"}, {s.method === "digital" ? "USB Token" : "OTP"}
+                        </small>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
             <div className="env-nav">
-              <button type="button" className="btn btn-ghost" onClick={() => setStep(2)}>
+              <button type="button" className="btn btn-ghost" onClick={() => setStep(3)}>
                 Quay lại
               </button>
-              <button type="button" className="btn btn-primary" disabled={!step3Ok} onClick={() => setStep(4)}>
+              <button type="button" className="btn btn-primary" disabled={!step4Ok} onClick={() => setStep(5)}>
                 Tiếp: xem lại
               </button>
             </div>
-            {!step3Ok && <p className="env-err">Mỗi người cần ít nhất một ô ký.</p>}
+            {!step4Ok && <p className="env-err">Mỗi người cần ít nhất một ô ký, và file nào cũng cần có người ký.</p>}
           </aside>
           <div className="env-place-doc">
+            {files.length > 1 && (
+              <div className="env-filetabs" role="tablist" aria-label="File">
+                {files.map((f, i) => (
+                  <button key={f.publicId} type="button" role="tab" aria-selected={fileIdx === i} className={fileIdx === i ? "on" : ""} onClick={() => setFileIdx(i)}>
+                    {!fileHasBox[i] && <span className="env-dot-warn" aria-label="Chưa có ô ký" />}
+                    {i + 1}. {f.title}
+                  </button>
+                ))}
+              </div>
+            )}
             <PdfPages
-              url={`/api/v1/documents/${doc.publicId}/file`}
+              key={files[fileIdx].publicId}
+              url={`/api/v1/documents/${files[fileIdx].publicId}/file`}
               boxes={boxes}
               selected={selectedBox}
               onSelect={setSelectedBox}
               onChange={changeBox}
               onRemove={removeBox}
               onPageClick={addBox}
-              onLoaded={setNumPages}
+              onLoaded={(n) => setNumPages((m) => ({ ...m, [fileIdx]: n }))}
               maxWidth={760}
               scrollToBoxes
             />
@@ -352,17 +596,43 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
         </section>
       )}
 
-      {step === 4 && doc && (
+      {step === 5 && (
         <section className="card card-pad env-review">
           <h2 className="h3">Xem lại trước khi gửi</h2>
           <dl>
             <div>
-              <dt>Tài liệu</dt>
-              <dd>{title}</dd>
+              <dt>Văn bản</dt>
+              <dd>
+                {typeInfo.label}: {title}
+              </dd>
+            </div>
+            <div>
+              <dt>Số</dt>
+              <dd>{autoNumber ? `Tự đánh (${typeInfo.prefix}-${new Date().getFullYear()}-xxxx)` : docNumber}</dd>
+            </div>
+            {counterparty && (
+              <div>
+                <dt>Đối tác</dt>
+                <dd>{counterparty}</dd>
+              </div>
+            )}
+            {contract && valueNum != null && (
+              <div>
+                <dt>Giá trị</dt>
+                <dd>{vnd(valueNum)}</dd>
+              </div>
+            )}
+            <div>
+              <dt>File</dt>
+              <dd>{files.map((f) => f.title).join(", ")}</dd>
             </div>
             <div>
               <dt>Hạn ký</dt>
               <dd>{days} ngày</dd>
+            </div>
+            <div>
+              <dt>Mã QR xác minh</dt>
+              <dd>{stamp ? "Có, in lên file trước khi ký" : "Không in"}</dd>
             </div>
           </dl>
           <ol className="env-review-list">
@@ -371,6 +641,11 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
                 <span className="env-step">{i + 1}</span>
                 <div>
                   <strong>{s.name}</strong> <span className="muted">{s.email}</span>
+                  {s.forOrg && (
+                    <div className="tiny">
+                      {[s.jobTitle, s.org, s.taxCode && `MST ${s.taxCode}`].filter(Boolean).join(", ")}
+                    </div>
+                  )}
                   <div className="tiny">
                     {METHOD_LABEL[s.method]}, {s.boxes.length} ô ký
                   </div>
@@ -378,20 +653,27 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
               </li>
             ))}
           </ol>
-          <p className="tiny">
-            PDFSign gửi email mời người thứ nhất ngay khi bạn bấm gửi. Ký xong người này mới đến người tiếp theo. Bạn nhận email khi mỗi người ký và khi tất cả ký xong.
-          </p>
+          {cc.some((c) => c.email.trim()) && (
+            <p className="tiny">
+              Bản sao gửi tới:{" "}
+              {cc
+                .filter((c) => c.email.trim())
+                .map((c) => c.name || c.email)
+                .join(", ")}
+            </p>
+          )}
+          <p className="tiny">PDFSign gửi email mời người thứ nhất ngay khi bạn bấm gửi. Ký xong người này mới đến người tiếp theo. Bạn nhận email khi mỗi người ký và khi tất cả ký xong.</p>
           {error && (
             <div className="error">
               {error.msg} {error.upgrade && <Link to="/settings">Nâng cấp Pro</Link>}
             </div>
           )}
           <div className="env-nav">
-            <button type="button" className="btn btn-ghost" onClick={() => setStep(3)}>
+            <button type="button" className="btn btn-ghost" onClick={() => setStep(4)}>
               Quay lại
             </button>
             <button type="button" className="btn btn-primary" disabled={sending} onClick={() => void send()}>
-              {sending ? "Đang gửi…" : `Gửi yêu cầu ký cho ${signers.length} người`}
+              {sending ? "Đang gửi…" : `Gửi cho ${signers.length} người ký`}
             </button>
           </div>
         </section>

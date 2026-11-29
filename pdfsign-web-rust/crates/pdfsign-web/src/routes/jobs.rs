@@ -650,6 +650,11 @@ pub async fn complete(
         }
     };
     let mut pdf = verified.pdf;
+    // Signing for an organisation in a signed document: the certificate must carry its tax code.
+    if let Err(e) = crate::routes::envelopes::check_job_certificate(&state, &job.id, &pdf).await {
+        release_claim(&state, &job.id).await;
+        return Err(e);
+    }
     pdf = maybe_upgrade(
         pdf,
         state.cfg.server_upgrade_level.as_deref(),
@@ -714,18 +719,14 @@ pub async fn complete(
 
     record_completion(&state, &job.id, &job.document_id).await?;
 
-    // A signature for a signing request: the request moves on; the sender's quota
-    // was counted when the request was created and the file's lifetime follows it.
-    let envelope_signer: Option<String> =
-        sqlx::query_scalar("SELECT envelope_signer_id FROM signing_jobs WHERE id = $1")
-            .bind(&job.id)
-            .fetch_one(&state.db)
-            .await?;
-    if let Some(sid) = envelope_signer {
+    // A signature in a signed document: it moves on; the sender's quota
+    // was counted when the document was sent and the file's lifetime follows it.
+    if let Some((sid, position)) = crate::routes::envelopes::job_position(&state, &job.id).await? {
         let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&pdf));
         if let Err(e) = crate::routes::envelopes::on_digital_signed(
             &state,
             &sid,
+            position,
             &out_id,
             next_version,
             &sha,
@@ -733,7 +734,7 @@ pub async fn complete(
         )
         .await
         {
-            tracing::error!(error = %e.message, signer = %sid, "signing request update failed");
+            tracing::error!(error = %e.message, signer = %sid, "signed document update failed");
         }
         return Ok(Json(response));
     }

@@ -45,5 +45,9 @@ ureq = "3"
 rsa = { version = "0.9", features = ["sha2"] }
 x509-cert = { version = "0.2", features = ["builder"] }
 der = "0.7"
+# Verification footer + QR stamped on PDFs before signing.
+lopdf = { version = "0.47", default-features = false }
+qrcode = { version = "0.14", default-features = false }
+unicode-normalization = "0.1"
 spki = "0.7"
 

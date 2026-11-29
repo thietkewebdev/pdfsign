@@ -208,6 +208,15 @@ pub fn verify_storage_download_sig(secret: &str, storage_key: &str, exp: i64, si
     ct_eq_hex(&storage_download_sig(secret, storage_key, exp), sig)
 }
 
+/// Signing-request link secret: binds a signer id to its current nonce.
+pub fn envelope_link_mac(secret: &str, signer_id: &str, nonce: &str) -> String {
+    hmac_hex(secret, &["envelope-signer", signer_id, nonce])[..32].to_string()
+}
+
+pub fn envelope_link_ok(secret: &str, signer_id: &str, nonce: &str, mac: &str) -> bool {
+    ct_eq_hex(&envelope_link_mac(secret, signer_id, nonce), mac)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,13 +236,4 @@ mod tests {
             &sk
         ));
     }
-}
-
-/// Signing-request link secret: binds a signer id to its current nonce.
-pub fn envelope_link_mac(secret: &str, signer_id: &str, nonce: &str) -> String {
-    hmac_hex(secret, &["envelope-signer", signer_id, nonce])[..32].to_string()
-}
-
-pub fn envelope_link_ok(secret: &str, signer_id: &str, nonce: &str, mac: &str) -> bool {
-    ct_eq_hex(&envelope_link_mac(secret, signer_id, nonce), mac)
 }

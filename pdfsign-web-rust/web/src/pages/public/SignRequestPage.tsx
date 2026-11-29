@@ -17,29 +17,43 @@ type View = {
     status: "in_progress" | "completed" | "declined" | "cancelled" | "expired";
     expiresAt: string;
     completedAt?: string | null;
-    sender: { name: string; email: string };
+    docTypeLabel: string;
+    docNumber?: string | null;
+    verifyUrl?: string | null;
+    sender: { name: string; email: string; company?: string | null; logoUrl?: string | null };
   };
-  document?: { title?: string | null; version: number } | null;
+  documents: { position: number; title?: string | null; version?: number | null; available: boolean }[];
   fileAvailable: boolean;
-  me: { name: string; email: string; method: SignMethod; status: SignerStatus; order: number; myTurn: boolean; boxes: Box[]; otpVerified: boolean; signedAt?: string | null };
-  signers: { order: number; name: string; method: SignMethod; status: SignerStatus; signedAt?: string | null; isMe: boolean }[];
+  me: {
+    name: string;
+    email: string;
+    method: SignMethod | "cc";
+    status: SignerStatus | "cc";
+    order: number;
+    myTurn: boolean;
+    isCc: boolean;
+    org?: string | null;
+    jobTitle?: string | null;
+    boxes: Box[];
+    docsToSign: number[];
+    docsSigned: number[];
+    otpVerified: boolean;
+    signedAt?: string | null;
+  };
+  signers: { order: number; name: string; org?: string | null; method: SignMethod; status: SignerStatus; signedAt?: string | null; isMe: boolean }[];
 };
 
 export default function SignRequestPage() {
   const { token = "" } = useParams();
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState("");
-  const [fileVer, setFileVer] = useState(0);
+  const [fileIdx, setFileIdx] = useState(0);
 
   const load = useCallback(async () => {
     try {
-      const v = await api<View>(`/sign/${token}`);
-      setView((old) => {
-        if (old && old.document?.version !== v.document?.version) setFileVer((n) => n + 1);
-        return v;
-      });
+      setView(await api<View>(`/sign/${token}`));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Không mở được yêu cầu ký");
+      setError(e instanceof Error ? e.message : "Không mở được văn bản");
     }
   }, [token]);
   useEffect(() => {
@@ -49,22 +63,25 @@ export default function SignRequestPage() {
   const boxes: PageBox[] = useMemo(() => {
     if (!view) return [];
     const color = SIGNER_COLORS[(view.me.order - 1) % SIGNER_COLORS.length];
-    return view.me.boxes.map((b, i) => ({
-      key: `me-${i}`,
-      page: b.page,
-      rect: b.rectPct,
-      color,
-      label: view.me.status === "signed" ? "Bạn đã ký" : "Bạn ký ở đây",
-      highlight: view.me.myTurn,
-    }));
-  }, [view]);
+    const done = view.me.docsSigned.includes(fileIdx);
+    return view.me.boxes
+      .filter((b) => (b.doc ?? 0) === fileIdx)
+      .map((b, i) => ({
+        key: `me-${i}`,
+        page: b.page,
+        rect: b.rectPct,
+        color,
+        label: view.me.status === "signed" || done ? "Bạn đã ký" : "Bạn ký ở đây",
+        highlight: view.me.myTurn && !done,
+      }));
+  }, [view, fileIdx]);
 
   if (error)
     return (
       <div className="sr sr-center">
         <Link to="/" className="sr-brand"><BrandLockup /></Link>
         <div className="card card-pad sr-msg">
-          <h1 className="h3">Không mở được yêu cầu ký</h1>
+          <h1 className="h3">Không mở được văn bản</h1>
           <p className="muted">{error}. Kiểm tra lại đường dẫn trong email, hoặc hỏi người gửi tài liệu.</p>
         </div>
       </div>
@@ -77,17 +94,25 @@ export default function SignRequestPage() {
     );
 
   const { envelope: env, me } = view;
-  const fileUrl = `/api/v1/sign/${token}/file?v=${fileVer}`;
+  const doc = view.documents[fileIdx] ?? view.documents[0];
+  const fileUrl = `/api/v1/sign/${token}/file?doc=${doc?.position ?? 0}&v=${doc?.version ?? 0}`;
 
   return (
     <div className="sr">
       <header className="sr-top">
-        <Link to="/" className="sr-brand"><BrandLockup /></Link>
+        {env.sender.logoUrl ? (
+          <span className="sr-brand sr-brand-co">
+            <img src={env.sender.logoUrl} alt={env.sender.company || env.sender.name} />
+            <span className="tiny">qua PDFSign</span>
+          </span>
+        ) : (
+          <Link to="/" className="sr-brand"><BrandLockup /></Link>
+        )}
         <span className="sr-top-from">
-          Yêu cầu ký từ <b>{env.sender.name}</b>
+          Văn bản ký từ <b>{env.sender.name}</b>
         </span>
-        {view.fileAvailable && (
-          <a className="btn btn-ghost btn-sm" href={`/api/v1/sign/${token}/file?download=1`}>
+        {view.fileAvailable && doc && (
+          <a className="btn btn-ghost btn-sm" href={`/api/v1/sign/${token}/file?doc=${doc.position}&download=1`}>
             <Icon name="download" size={14} /> Tải PDF
           </a>
         )}
@@ -95,12 +120,21 @@ export default function SignRequestPage() {
       <div className="sr-grid">
         <aside className="sr-panel">
           <div className="card card-pad">
-            <p className="sr-kicker">Tài liệu cần ký</p>
+            <p className="sr-kicker">
+              {env.docTypeLabel}
+              {env.docNumber ? ` số ${env.docNumber}` : ""}
+            </p>
             <h1 className="sr-title">{env.title}</h1>
             <p className="muted sr-from">
               {env.sender.name}
               {env.sender.email && env.sender.email !== env.sender.name ? ` (${env.sender.email})` : ""} gửi cho {me.name}
+              {me.org ? ` (${[me.jobTitle, me.org].filter(Boolean).join(", ")})` : ""}
             </p>
+            {view.documents.length > 1 && (
+              <p className="tiny sr-files-note">
+                Gồm {view.documents.length} file{me.docsToSign.length && !me.isCc ? `, bạn ký ${me.docsToSign.length} file` : ""}.
+              </p>
+            )}
             {env.message && <p className="env-message">{env.message}</p>}
             <Action token={token} view={view} onChanged={load} />
           </div>
@@ -113,6 +147,7 @@ export default function SignRequestPage() {
                   <span>
                     {s.name}
                     {s.isMe ? " (bạn)" : ""}
+                    {s.org && <small>{s.org}</small>}
                     <small>{s.status === "signed" ? `Đã ký ${vnDateTime(s.signedAt)}` : s.status === "pending" ? "Đang chờ ký" : s.status === "declined" ? "Đã từ chối" : "Chờ đến lượt"}</small>
                   </span>
                 </li>
@@ -121,11 +156,33 @@ export default function SignRequestPage() {
             <p className="tiny">
               {env.status === "in_progress" ? `Hạn ký: ${vnDate(env.expiresAt)}. ` : ""}
               <Link to={`/ky/${token}/chung-tu`}>Xem chứng từ ký</Link>
+              {env.verifyUrl && (
+                <>
+                  {" · "}
+                  <a href={env.verifyUrl} target="_blank" rel="noreferrer">
+                    Trang xác minh
+                  </a>
+                </>
+              )}
             </p>
           </div>
         </aside>
         <main className="sr-doc">
-          {view.fileAvailable ? <PdfPages key={fileVer} url={fileUrl} boxes={boxes} maxWidth={820} scrollToBoxes={me.myTurn && typeof window !== "undefined" && window.innerWidth > 960} /> : <p className="muted">Tài liệu không còn trên máy chủ.</p>}
+          {view.documents.length > 1 && (
+            <div className="env-filetabs" role="tablist" aria-label="File">
+              {view.documents.map((d, i) => (
+                <button key={d.position} type="button" role="tab" aria-selected={fileIdx === i} className={fileIdx === i ? "on" : ""} onClick={() => setFileIdx(i)}>
+                  {me.docsSigned.includes(d.position) ? <Icon name="check" size={12} /> : null}
+                  {i + 1}. {d.title}
+                </button>
+              ))}
+            </div>
+          )}
+          {view.fileAvailable ? (
+            <PdfPages key={fileUrl} url={fileUrl} boxes={boxes} maxWidth={820} scrollToBoxes={me.myTurn && typeof window !== "undefined" && window.innerWidth > 960} />
+          ) : (
+            <p className="muted">Tài liệu không còn trên máy chủ.</p>
+          )}
         </main>
       </div>
     </div>
@@ -136,9 +193,9 @@ function Action({ token, view, onChanged }: { token: string; view: View; onChang
   const { envelope: env, me } = view;
   const [declining, setDeclining] = useState(false);
 
-  if (env.status === "cancelled") return <Note tone="muted" title="Người gửi đã hủy yêu cầu ký này" body="Bạn không cần ký nữa." />;
-  if (env.status === "expired") return <Note tone="muted" title="Yêu cầu ký đã hết hạn" body="Liên hệ người gửi nếu vẫn cần ký." />;
-  if (env.status === "declined" && me.status !== "declined") return <Note tone="bad" title="Yêu cầu ký đã dừng" body="Một người ký đã từ chối." />;
+  if (env.status === "cancelled") return <Note tone="muted" title="Người gửi đã hủy văn bản này" body="Bạn không cần ký nữa." />;
+  if (env.status === "expired") return <Note tone="muted" title="Văn bản đã hết hạn ký" body="Liên hệ người gửi nếu vẫn cần ký." />;
+  if (env.status === "declined" && me.status !== "declined") return <Note tone="bad" title="Văn bản đã dừng ký" body="Một người ký đã từ chối." />;
   if (me.status === "declined") return <Note tone="bad" title="Bạn đã từ chối ký tài liệu này" body="Người gửi đã được thông báo." />;
   if (env.status === "completed")
     return (
@@ -147,12 +204,15 @@ function Action({ token, view, onChanged }: { token: string; view: View; onChang
           <Icon name="check" size={26} />
         </span>
         <h2>Tất cả đã ký xong</h2>
-        <p className="muted">Tài liệu đã đủ chữ ký lúc {vnDateTime(env.completedAt)}.</p>
-        <a className="btn btn-primary" href={`/api/v1/sign/${token}/file?download=1`}>
-          <Icon name="download" size={15} /> Tải bản đã ký
-        </a>
+        <p className="muted">Văn bản đã đủ chữ ký lúc {vnDateTime(env.completedAt)}.</p>
+        {view.documents.map((d) => (
+          <a key={d.position} className="btn btn-primary" href={`/api/v1/sign/${token}/file?doc=${d.position}&download=1`}>
+            <Icon name="download" size={15} /> {view.documents.length > 1 ? `Tải ${d.title}` : "Tải bản đã ký"}
+          </a>
+        ))}
       </div>
     );
+  if (me.isCc) return <Note tone="muted" title="Bạn nhận bản sao văn bản này" body="Bạn không cần ký. PDFSign gửi email kèm file khi tất cả ký xong." />;
   if (me.status === "signed") {
     const next = view.signers.find((s) => s.status === "pending");
     return (
@@ -174,7 +234,7 @@ function Action({ token, view, onChanged }: { token: string; view: View; onChang
 
   return (
     <>
-      {me.method === "electronic" ? <ElectronicFlow token={token} view={view} onChanged={onChanged} /> : <DigitalFlow token={token} onChanged={onChanged} />}
+      {me.method === "electronic" ? <ElectronicFlow token={token} view={view} onChanged={onChanged} /> : <DigitalFlow token={token} view={view} onChanged={onChanged} />}
       <button type="button" className="linkish sr-decline" onClick={() => setDeclining(true)}>
         Từ chối ký
       </button>
@@ -289,7 +349,7 @@ function ElectronicFlow({ token, view, onChanged }: { token: string; view: View;
       <div className={`sr-step ${verified ? "is-on" : ""}`}>
         <div className="sr-step-head">
           <span className="sr-step-n">2</span>
-          <strong>Ký tài liệu</strong>
+          <strong>{view.me.docsToSign.length > 1 ? `Ký ${view.me.docsToSign.length} file` : "Ký văn bản"}</strong>
         </div>
         {verified && (
           <div className="sr-step-body">
@@ -328,7 +388,7 @@ function ElectronicFlow({ token, view, onChanged }: { token: string; view: View;
               <span>Tôi đã đọc tài liệu và đồng ý ký bằng chữ ký điện tử. Chữ ký kèm email đã xác thực và thời gian ký sẽ được gắn vào tài liệu.</span>
             </label>
             <button type="button" className="btn btn-primary sr-sign-btn" disabled={busy || !sig || !agree} onClick={() => void sign()}>
-              {busy ? "Đang ký…" : "Ký tài liệu"}
+              {busy ? "Đang ký…" : view.me.docsToSign.length > 1 ? `Ký cả ${view.me.docsToSign.length} file` : "Ký văn bản"}
             </button>
           </div>
         )}
@@ -338,8 +398,16 @@ function ElectronicFlow({ token, view, onChanged }: { token: string; view: View;
   );
 }
 
-function DigitalFlow({ token, onChanged }: { token: string; onChanged: () => Promise<void> }) {
+function DigitalFlow({ token, view, onChanged }: { token: string; view: View; onChanged: () => Promise<void> }) {
   const [link, setLink] = useState("");
+  const { docsToSign, docsSigned } = view.me;
+  const left = docsToSign.filter((d) => !docsSigned.includes(d));
+  // A file finished: stop waiting, offer the next one.
+  const signedCount = docsSigned.length;
+  useEffect(() => {
+    setLink("");
+    if (timer.current) window.clearInterval(timer.current);
+  }, [signedCount]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const timer = useRef<number | null>(null);
@@ -374,11 +442,22 @@ function DigitalFlow({ token, onChanged }: { token: string; onChanged: () => Pro
         <li>
           Cài app PDFSign nếu chưa có (một lần, khoảng 8 MB): <a href={WINDOWS_INSTALLER_URL}>Tải app cho Windows</a>.
         </li>
-        <li>Bấm nút bên dưới, app mở ra, nhập PIN của token.</li>
+        <li>Bấm nút bên dưới, app mở ra, nhập PIN của token.{docsToSign.length > 1 ? " Mỗi file ký một lần." : ""}</li>
       </ol>
+      {docsToSign.length > 1 && (
+        <ul className="sr-file-progress">
+          {docsToSign.map((p) => (
+            <li key={p} className={docsSigned.includes(p) ? "is-done" : ""}>
+              {docsSigned.includes(p) ? <Icon name="check" size={13} /> : <span className="sr-file-dot" />}
+              {view.documents.find((d) => d.position === p)?.title}
+              {p === left[0] && !docsSigned.includes(p) ? <small> (tiếp theo)</small> : null}
+            </li>
+          ))}
+        </ul>
+      )}
       {!link ? (
         <button type="button" className="btn btn-primary sr-sign-btn" disabled={busy} onClick={() => void start()}>
-          <Icon name="pen" size={15} /> Ký bằng USB Token
+          <Icon name="pen" size={15} /> {docsToSign.length > 1 ? `Ký file ${docsSigned.length + 1}/${docsToSign.length} bằng USB Token` : "Ký bằng USB Token"}
         </button>
       ) : (
         <div className="sr-waiting">
@@ -401,9 +480,9 @@ function DeclineDialog({ token, onClose, onDone }: { token: string; onClose: () 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Từ chối ký" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="card card-pad modal" style={{ width: "min(460px, 100%)" }}>
-        <h3 className="h3">Từ chối ký tài liệu?</h3>
+        <h3 className="h3">Từ chối ký văn bản?</h3>
         <p className="muted" style={{ fontSize: 14, margin: "8px 0 12px" }}>
-          Yêu cầu ký sẽ dừng và người gửi nhận được lý do của bạn.
+          Văn bản sẽ dừng ký và người gửi nhận được lý do của bạn.
         </p>
         <textarea className="input" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Lý do, VD: sai thông tin ở điều 3" />
         {err && <p className="env-err">{err}</p>}

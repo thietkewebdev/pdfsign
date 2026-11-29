@@ -118,10 +118,40 @@ fn generate_self_signed() -> AppResult<(String, String)> {
     Ok((key_pem.to_string(), cert_pem))
 }
 
+/// TSA for e-signatures and the final document timestamp. ESIGN_TIMESTAMP=0 turns it off;
+/// otherwise TSA_URL, else a public TSA.
+pub fn timestamp_url(state: &AppState) -> Option<String> {
+    match std::env::var("ESIGN_TIMESTAMP").ok().as_deref().map(str::trim) {
+        Some("0") | Some("off") | Some("false") => None,
+        _ => Some(
+            state
+                .cfg
+                .tsa_url
+                .clone()
+                .unwrap_or_else(|| "http://timestamp.digicert.com".into()),
+        ),
+    }
+}
+
+/// Add a PAdES document timestamp (locks the finished file). Best effort.
+pub async fn document_timestamp(state: &AppState, pdf: Vec<u8>) -> Option<Vec<u8>> {
+    let url = timestamp_url(state)?;
+    tokio::task::spawn_blocking(move || {
+        let tsa = pdfsign_core::tsa::HttpTimestamper::new(url);
+        pdfsign_core::ltv::add_document_timestamp(&pdf, &tsa as &dyn pdfsign_core::Timestamper)
+    })
+    .await
+    .ok()?
+    .map_err(|e| tracing::warn!(error = %e, "document timestamp skipped"))
+    .ok()
+}
+
 /// Who signs electronically and what to show in their box(es).
 pub struct ESigner<'a> {
     pub name: &'a str,
     pub email: &'a str,
+    /// "Chức vụ, Tổ chức" shown under the name when acting for an organisation.
+    pub org_line: Option<String>,
     pub signature_png: Vec<u8>,
     pub boxes: &'a [Placement],
     pub signed_at: DateTime<Utc>,
@@ -146,6 +176,7 @@ fn to_core(p: &Placement) -> (PageSpec, RectPct) {
 
 /// Apply the electronic signature to `pdf` (incremental update) and return the new bytes.
 pub async fn apply(state: &AppState, pdf: Vec<u8>, s: ESigner<'_>) -> AppResult<Vec<u8>> {
+    let tsa_url = timestamp_url(state);
     let (key_pem, cert) = platform_key(state).await?;
     let first = s
         .boxes
@@ -156,11 +187,15 @@ pub async fn apply(state: &AppState, pdf: Vec<u8>, s: ESigner<'_>) -> AppResult<
     let template = StampTemplate {
         id: "esign".into(),
         name: "Ký điện tử".into(),
-        lines: vec![
-            "Ký điện tử: {name}".into(),
-            s.email.to_string(),
-            "Thời gian: {date}".into(),
-        ],
+        lines: {
+            let mut l = vec!["Ký điện tử: {name}".to_string()];
+            if let Some(o) = &s.org_line {
+                l.push(o.clone());
+            }
+            l.push(s.email.to_string());
+            l.push("Thời gian: {date}".into());
+            l
+        },
         layout: StampLayout::ImageLeft,
         align: TextAlign::Left,
         show_border: true,
@@ -195,6 +230,14 @@ pub async fn apply(state: &AppState, pdf: Vec<u8>, s: ESigner<'_>) -> AppResult<
         let mut signer = SoftSigner::from_pem(&key_pem, &cert, Vec::new())
             .map_err(|e| AppError::internal(format!("e-sign key: {e}")))?;
         let _ = signer.certificate_der();
+        // Timestamp from a TSA when reachable; never fail the signature over it.
+        if let Some(url) = tsa_url {
+            let tsa = pdfsign_core::tsa::HttpTimestamper::new(url);
+            match pdfsign_core::sign_pdf(&pdf, &opts, &mut signer, Some(&tsa as &dyn pdfsign_core::Timestamper)) {
+                Ok(out) => return Ok(out),
+                Err(e) => tracing::warn!(error = %e, "e-signature timestamp skipped"),
+            }
+        }
         pdfsign_core::sign_pdf(&pdf, &opts, &mut signer, None)
             .map_err(|e| AppError::bad(format!("Không ký được tài liệu: {e}")))
     })

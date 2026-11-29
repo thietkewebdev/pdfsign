@@ -278,7 +278,7 @@ export default function DocumentsPage() {
                     </td>
                     <td className="doc-actions">
                       <Link to={`/d/${d.publicId}`}>Mở</Link>
-                      <Link to={`/yeu-cau-ky/moi?doc=${d.publicId}`} className="doc-send">
+                      <Link to={`/van-ban-ky/moi?doc=${d.publicId}`} className="doc-send">
                         Gửi ký
                       </Link>
                       <button type="button" className="linkish doc-del" onClick={() => setRemoving(d)}>

@@ -31,6 +31,7 @@ const EnvelopesPage = lazy(() => import("./pages/EnvelopesPage"));
 const EnvelopeNewPage = lazy(() => import("./pages/EnvelopeNewPage"));
 const AuditPage = lazy(() => import("./pages/AuditPage"));
 const SignRequestPage = lazy(() => import("./pages/public/SignRequestPage"));
+const VerifyDocPage = lazy(() => import("./pages/public/VerifyDocPage"));
 
 const pageFallback = (
   <div style={{ padding: 32 }}>
@@ -42,7 +43,7 @@ const pageFallback = (
 function useDocumentMeta() {
   const { pathname } = useLocation();
   useEffect(() => {
-    const isApp = /^\/(dashboard|documents|d\/|jobs\/|templates|settings|admin|yeu-cau-ky|ky\/)/.test(pathname);
+    const isApp = /^\/(dashboard|documents|d\/|jobs\/|templates|settings|admin|yeu-cau-ky|van-ban-ky|ky\/|xm\/)/.test(pathname);
     const m = metaFor(pathname) || (isApp ? APP_META : NOT_FOUND_META);
     document.title = m.title;
     document.querySelector('meta[name="description"]')?.setAttribute("content", m.description);
@@ -224,10 +225,10 @@ export default function App() {
         <Route path="/reset-password" element={user ? <GoNext /> : <ResetPasswordPage onAuth={setUser} />} />
         {(
           [
-            ["/yeu-cau-ky", <EnvelopesPage key="l" />],
-            ["/yeu-cau-ky/moi", user ? <EnvelopeNewPage key="n" user={user} /> : null],
-            ["/yeu-cau-ky/:id", <EnvelopesPage key="d" />],
-            ["/yeu-cau-ky/:id/chung-tu", <AuditPage key="a" owner />],
+            ["/van-ban-ky", <EnvelopesPage key="l" />],
+            ["/van-ban-ky/moi", user ? <EnvelopeNewPage key="n" user={user} /> : null],
+            ["/van-ban-ky/:id", <EnvelopesPage key="d" />],
+            ["/van-ban-ky/:id/chung-tu", <AuditPage key="a" owner />],
           ] as [string, React.ReactNode][]
         ).map(([path, page]) => (
           <Route
@@ -238,10 +239,12 @@ export default function App() {
                   {page}
                 </Guard>
               ) : (
-                <Navigate to={`/login?next=${encodeURIComponent(path.includes(":") ? "/yeu-cau-ky" : path)}`} replace />
+                <Navigate to={`/login?next=${encodeURIComponent(path.includes(":") ? "/van-ban-ky" : path)}`} replace />
               ))}
           />
         ))}
+        <Route path="/yeu-cau-ky/*" element={<OldEnvelopeLink />} />
+        <Route path="/xm/:code" element={<Suspense fallback={pageFallback}><VerifyDocPage /></Suspense>} />
         <Route path="/ky/:token" element={<Suspense fallback={pageFallback}><SignRequestPage /></Suspense>} />
         <Route path="/ky/:token/chung-tu" element={<Suspense fallback={pageFallback}><AuditPage owner={false} /></Suspense>} />
         <Route path="/sign-pdf" element={<Pub user={user}><SignPdfPage /></Pub>} />
@@ -256,4 +259,10 @@ export default function App() {
       </Routes>
     </ToastProvider>
   );
+}
+
+/** Links from emails sent before the rename (/yeu-cau-ky/…) keep working. */
+function OldEnvelopeLink() {
+  const { pathname, search } = useLocation();
+  return <Navigate to={pathname.replace(/^\/yeu-cau-ky/, "/van-ban-ky") + search} replace />;
 }

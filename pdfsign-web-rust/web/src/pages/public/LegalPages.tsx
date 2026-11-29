@@ -69,13 +69,21 @@ export function TermsPage() {
           Gói Miễn phí có số file ký mỗi tháng giới hạn, sang tháng mới tự có lại. Gói trả phí có hiệu lực theo thời gian đã thanh toán; gia
           hạn trước khi hết hạn thì thời gian mới được cộng nối tiếp. Khách hàng cần hạn mức lớn hơn được cấu hình riêng theo thỏa thuận.
         </p>
-        <h3>Yêu cầu ký và chữ ký điện tử</h3>
+        <h3>Văn bản ký và chữ ký điện tử</h3>
         <p>
-          Người dùng có thể gửi tài liệu cho người khác ký qua email. Người nhận ký bằng chữ ký số (USB Token) hoặc bằng chữ ký điện tử: xác
-          thực email bằng mã OTP rồi vẽ hoặc gõ chữ ký. Chữ ký điện tử được PDFSign gắn vào tài liệu bằng chữ ký số của nền tảng, kèm tên,
-          email đã xác thực và thời gian ký, để mọi thay đổi sau đó đều phát hiện được. Mỗi bước (gửi, mở, xác thực, ký, từ chối) được ghi
-          vào chứng từ ký kèm thời gian và địa chỉ IP. Giá trị pháp lý của chữ ký điện tử theo Luật Giao dịch điện tử 2023 phụ thuộc vào
-          thỏa thuận giữa các bên; với giao dịch cần mức bảo đảm cao nhất, nên dùng chữ ký số.
+          Người dùng có thể gửi văn bản (hợp đồng, phụ lục, báo giá, biên bản) cho người khác ký qua email. Người nhận ký bằng chữ ký số (USB
+          Token) hoặc bằng chữ ký điện tử: xác thực email bằng mã OTP rồi vẽ hoặc gõ chữ ký. Chữ ký điện tử được PDFSign gắn vào văn bản bằng
+          chữ ký số của nền tảng, kèm tên, email đã xác thực, thời gian ký và dấu thời gian khi có, để mọi thay đổi sau đó đều phát hiện được.
+          Khi người ký được khai là đại diện một tổ chức có mã số thuế và ký bằng USB Token, PDFSign chỉ nhận chữ ký từ chứng thư số có mã số
+          thuế đó. Mỗi bước (gửi, mở, xác thực, ký, từ chối) được ghi vào chứng từ ký kèm thời gian và địa chỉ IP.
+        </p>
+        <p>
+          Nếu người gửi bật mã xác minh, PDFSign in số văn bản và mã QR lên file trước khi ký. Bất kỳ ai có mã có thể mở trang xác minh để xem
+          loại, số, tên văn bản, tên người phát hành, tên và tổ chức của các bên ký, thời điểm ký và dấu vân tay của file; email người ký được
+          che bớt. Số văn bản, đối tác, giá trị và ngày hết hạn do người gửi tự khai và chỉ để quản lý trong Sổ văn bản; PDFSign không thẩm định
+          nội dung văn bản. Giá trị pháp lý của chữ ký điện tử theo Luật Giao dịch điện tử 2023 phụ thuộc vào thỏa thuận giữa các bên; với giao
+          dịch cần mức bảo đảm cao nhất, nên dùng chữ ký số. PDFSign không phải dịch vụ hợp đồng điện tử theo Nghị định 337/2025/NĐ-CP và
+          không kết nối với nền tảng hợp đồng lao động điện tử của Bộ Nội vụ.
         </p>
         <h2>7. Giới hạn trách nhiệm</h2>
         <p>

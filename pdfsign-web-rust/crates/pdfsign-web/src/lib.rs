@@ -3,6 +3,7 @@ pub mod config;
 pub mod crypto;
 pub mod error;
 pub mod esign;
+pub mod stamp;
 pub mod guest;
 pub mod mail;
 pub mod payments;

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Signing requests: invite by email, electronic signature (email OTP + drawn
-# signature, platform seal), digital signature with a token (SoftHSM + the
-# pdfsign CLI as the desktop app), completion, audit trail, decline, cancel and
-# the Free plan limit. Starts the DigiMail mock; needs SoftHSM like e2e-web-job.
+# Signed documents (văn bản ký): numbering, several files, verification stamp +
+# QR page, copy recipients, electronic signature (email OTP + drawn signature,
+# platform seal), token signature (SoftHSM / soft key + the pdfsign CLI as the
+# desktop app) with the organisation tax-code check, completion, audit trail,
+# bộ hồ sơ, branding, decline, cancel and the Free plan limit. Starts the DigiMail mock; needs SoftHSM like e2e-web-job.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/pdfsign-web-rust/scripts"
@@ -33,7 +34,7 @@ trap 'kill $MOCK_PID 2>/dev/null || true; rm -rf "$MOCK_DIR" "$TOKDIR"' EXIT
 for i in $(seq 1 30); do grep -q "mocks up" "$MOCK_DIR/mock.log" 2>/dev/null && break; sleep 0.2; done
 
 python3 - <<'PY'
-import base64, http.cookiejar, io, json, os, re, subprocess, time, urllib.request, urllib.error, uuid
+import base64, datetime, http.cookiejar, tempfile, io, json, os, re, subprocess, time, urllib.request, urllib.error, uuid
 
 APP = os.environ["APP_URL"]; BASE = APP + "/api/v1"
 PDF = open(os.environ["SAMPLE"], "rb").read()
@@ -61,7 +62,8 @@ class Client:
         b = "----env" + uuid.uuid4().hex; body = b""
         for k, v in fields.items():
             if isinstance(v, bytes):
-                body += f"--{b}\r\nContent-Disposition: form-data; name=\"{k}\"; filename=\"f.pdf\"\r\nContent-Type: application/pdf\r\n\r\n".encode() + v + b"\r\n"
+                ct = "image/png" if v[:4] == b"\x89PNG" else "application/pdf"
+                body += f"--{b}\r\nContent-Disposition: form-data; name=\"{k}\"; filename=\"f.bin\"\r\nContent-Type: {ct}\r\n\r\n".encode() + v + b"\r\n"
             else:
                 body += f"--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()
         body += f"--{b}--\r\n".encode()
@@ -85,41 +87,89 @@ def link_token(mail):
     m = re.search(r"/ky/([A-Za-z0-9_]+\.[0-9a-f]{32})", mail["text"])
     return m.group(1)
 
-def box(page="LAST", x=0.1, y=0.08):
-    return {"page": page, "rectPct": {"x": x, "y": y, "w": 0.3, "h": 0.09}}
+def box(page="LAST", x=0.1, y=0.08, doc=0):
+    return {"doc": doc, "page": page, "rectPct": {"x": x, "y": y, "w": 0.3, "h": 0.09}}
+
+def desktop_sign(link, soft=None):
+    cmd = [os.environ["BIN"], "web-sign", "--deep-link", link, "--level", "B-B"]
+    if soft:
+        cmd += ["--soft-key", soft[0], "--soft-cert", soft[1], "--soft-chain", soft[2]]
+        return subprocess.run(cmd, capture_output=True)
+    return subprocess.run(cmd + ["--module", os.environ["MODULE"], "--pin-stdin"], input=b"123456\n", capture_output=True)
+
+def org_certificate(mst):
+    """A signing certificate from the test CA that carries an organisation tax code."""
+    pki = os.path.join(os.path.dirname(os.environ["SAMPLE"]), "pki-ltv")
+    d = tempfile.mkdtemp()
+    key, csr, crt, ext = (os.path.join(d, n) for n in ("org.key", "org.csr", "org.crt", "ext.cnf"))
+    open(ext, "w").write("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,nonRepudiation\nextendedKeyUsage=clientAuth,emailProtection\n")
+    subprocess.run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", csr,
+                    "-subj", f"/C=VN/O=CONG TY BINH MINH/CN=CONG TY BINH MINH/UID=MST:{mst}"], check=True, capture_output=True)
+    subprocess.run(["openssl", "x509", "-req", "-in", csr, "-CA", os.path.join(pki, "ca.cert.pem"), "-CAkey", os.path.join(pki, "ca.key.pem"),
+                    "-set_serial", str(int(time.time())), "-days", "30", "-sha256", "-extfile", ext, "-out", crt], check=True, capture_output=True)
+    return key, crt, os.path.join(pki, "ca.cert.pem")
+
+def sigs_of(pdf):
+    s, rep = Client().multipart("/verify", {"file": pdf})
+    return rep.get("signatures", rep.get("reports", []))
 
 tag = uuid.uuid4().hex[:6]
+year = datetime.date.today().year
 sender_email = f"sender-{tag}@example.com"
-a_email, b_email = f"a-{tag}@example.com", f"b-{tag}@example.com"
+a_email, b_email, cc_email = f"a-{tag}@example.com", f"b-{tag}@example.com", f"cc-{tag}@example.com"
+MST_B = "0109" + str(int(time.time()))[-6:]
+
+adm = Client()
+s, _ = adm.call("POST", "/auth/register", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
+if s != 200: adm.call("POST", "/auth/login", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
 
 sender = Client()
 s, me = sender.call("POST", "/auth/register", {"email": sender_email, "password": "sender-pass-123", "name": "Công ty An Phát"})
 ok(s == 200, "sender registers (Free plan)")
 s, up = sender.multipart("/documents", {"title": "Hop dong dich vu.pdf", "file": PDF})
-doc = up["publicId"]
+s, upb = sender.multipart("/documents", {"title": "Phu luc bang gia.pdf", "file": PDF})
+doc, doc2 = up["publicId"], upb["publicId"]
 
-body = {"documentId": doc, "title": "Hợp đồng dịch vụ 2026", "message": "Anh chị xem và ký giúp em nhé.",
+expiry = (datetime.date.today() + datetime.timedelta(days=20)).isoformat()
+body = {"documentIds": [doc, doc2], "title": "Hợp đồng dịch vụ 2026", "message": "Anh chị xem và ký giúp em nhé.",
+        "docType": "hop_dong", "counterparty": "Công ty Bình Minh", "valueVnd": 25000000,
+        "effectiveDate": datetime.date.today().isoformat(), "expiryDate": expiry,
+        "cc": [{"name": "Kế toán", "email": cc_email}],
         "signers": [
-            {"name": "Nguyễn Văn A", "email": a_email, "method": "electronic", "boxes": [box(x=0.06), box(page=1, x=0.6, y=0.9)]},
-            {"name": "Trần Thị B", "email": b_email, "method": "digital", "boxes": [box(x=0.6)]},
+            {"name": "Nguyễn Văn A", "email": a_email, "method": "electronic", "org": "Công ty An Phát", "jobTitle": "Giám đốc",
+             "boxes": [box(x=0.06), box(page=1, x=0.6, y=0.9), box(x=0.06, doc=1)]},
+            {"name": "Trần Thị B", "email": b_email, "method": "digital", "org": "Công ty Bình Minh", "taxCode": MST_B, "jobTitle": "Giám đốc",
+             "boxes": [box(x=0.6), box(x=0.6, doc=1)]},
         ]}
 ok(sender.call("POST", "/envelopes", {**body, "signers": [{**body["signers"][0], "email": "bad"}]})[0] == 400, "invalid email refused")
 ok(sender.call("POST", "/envelopes", {**body, "signers": [{**body["signers"][0], "boxes": []}]})[0] == 400, "signer without a box refused")
+ok(sender.call("POST", "/envelopes", {**body, "signers": [{**body["signers"][1], "taxCode": "12345"}]})[0] == 400, "malformed tax code refused")
+s, r = sender.call("POST", "/envelopes", {**body, "signers": [{**body["signers"][0], "boxes": [box()]}]})
+ok(s == 400 and "chưa có ô ký" in r["error"], "a file nobody signs is refused")
 s, env = sender.call("POST", "/envelopes", body)
-ok(s == 200 and env["status"] == "in_progress" and env["signers"][0]["status"] == "pending" and env["signers"][1]["status"] == "waiting", f"request created, first signer pending ({s})")
-env_id = env["id"]
+ok(s == 200 and env["status"] == "in_progress" and env["signers"][0]["status"] == "pending" and env["signers"][1]["status"] == "waiting", f"document sent, first signer pending ({s})")
+env_id, code = env["id"], env["verifyCode"]
+ok(env["docNumber"] == f"HĐ-{year}-0001" and env["docTypeLabel"] == "Hợp đồng", f"auto number {env['docNumber']}")
+ok(len(code) == 8 and env["verifyUrl"].endswith("/xm/" + code), "verification code and link")
+ok(len(env["documents"]) == 2 and all(d["stamped"] and d["version"] == 2 for d in env["documents"]), "both files stamped before signing (v2)")
+ok(len(env["signers"]) == 2 and env["cc"][0]["email"] == cc_email, "copy recipient kept apart from signers")
+ok(env["valueVnd"] == 25000000 and env["expiryDate"] == expiry and env["counterparty"] == "Công ty Bình Minh", "contract details stored")
 
 inv = mails(a_email, "envelope_invite")
 ok(len(inv) == 1 and "Hợp đồng dịch vụ 2026" in inv[0]["subject"] and "Công ty An Phát" in inv[0]["subject"], "signer A invited by email")
 ok(not mails(b_email, "envelope_invite", timeout=1), "signer B not invited yet")
+ok(not mails(cc_email, "envelope_invite", timeout=1), "copy recipient not asked to sign")
 ta = link_token(inv[0])
 
 anon = Client()
 ok(anon.call("GET", "/sign/" + ta[:-1] + ("0" if ta[-1] != "0" else "1"))[0] == 404, "tampered link → 404")
 s, v = anon.call("GET", f"/sign/{ta}")
 ok(s == 200 and v["me"]["myTurn"] and v["me"]["method"] == "electronic" and len(v["signers"]) == 2, "A opens the link: their turn, electronic")
+ok(len(v["documents"]) == 2 and v["me"]["docsToSign"] == [0, 1] and v["envelope"]["docNumber"] == f"HĐ-{year}-0001", "A sees both files and the number")
 s, f = anon.call("GET", f"/sign/{ta}/file")
-ok(s == 200 and f[:5] == b"%PDF-", "A can read the PDF")
+ok(s == 200 and f[:5] == b"%PDF-" and code.encode() in f, "A reads file 1 with the verification stamp")
+s, f2 = anon.call("GET", f"/sign/{ta}/file?doc=1")
+ok(s == 200 and f2[:5] == b"%PDF-", "A reads file 2")
 ok(anon.call("POST", f"/sign/{ta}/esign", {"signature": SIG, "agree": True})[0] == 400, "signing before OTP refused")
 ok(anon.call("POST", f"/sign/{ta}/job")[0] == 400, "electronic signer cannot start a token job")
 
@@ -127,68 +177,122 @@ s, r = anon.call("POST", f"/sign/{ta}/otp")
 ok(s == 200 and "***" in r["email"], "OTP sent (email masked)")
 ok(anon.call("POST", f"/sign/{ta}/otp")[0] == 429, "OTP resend throttled")
 otp_mail = mails(a_email, "envelope_otp")[0]
-code = re.search(r"\b(\d{6})\b", otp_mail["subject"]).group(1)
-wrong = "000000" if code != "000000" else "111111"
+otp = re.search(r"\b(\d{6})\b", otp_mail["subject"]).group(1)
+wrong = "000000" if otp != "000000" else "111111"
 s, r = anon.call("POST", f"/sign/{ta}/otp/verify", {"code": wrong})
 ok(s == 400 and "còn" in r["error"], "wrong OTP → attempts left shown")
-ok(anon.call("POST", f"/sign/{ta}/otp/verify", {"code": code})[0] == 200, "correct OTP verified")
+ok(anon.call("POST", f"/sign/{ta}/otp/verify", {"code": otp})[0] == 200, "correct OTP verified")
 ok(anon.call("POST", f"/sign/{ta}/esign", {"signature": SIG, "agree": False})[0] == 400, "must agree to e-signature")
 s, r = anon.call("POST", f"/sign/{ta}/esign", {"signature": SIG, "agree": True})
-ok(s == 200 and r["version"] == 2, f"A signs electronically → version 2 ({r})")
+ok(s == 200 and r["files"] == 2, f"A signs both files with one OTP ({r})")
 ok(anon.call("POST", f"/sign/{ta}/esign", {"signature": SIG, "agree": True})[0] == 400, "cannot sign twice")
 ok(len(mails(sender_email, "envelope_progress")) == 1, "sender told that A signed")
+s, d = sender.call("GET", f"/envelopes/{env_id}")
+ok(all(x["version"] == 3 for x in d["documents"]), "each file got A's signature (v3)")
 
 inv_b = mails(b_email, "envelope_invite")
 ok(len(inv_b) == 1 and "USB Token" in inv_b[0]["html"], "signer B invited, told to use a USB token")
 tb = link_token(inv_b[0])
 ok(anon.call("POST", f"/sign/{tb}/otp")[0] == 400, "token signer cannot request an OTP")
 s, job = anon.call("POST", f"/sign/{tb}/job")
-ok(s == 200 and job["deepLink"].startswith("pdfsign://v1/sign?t="), "B starts a desktop signing job")
-p = subprocess.run([os.environ["BIN"], "web-sign", "--deep-link", job["deepLink"], "--module", os.environ["MODULE"], "--pin-stdin", "--level", "B-B"],
-                   input=b"123456\n", capture_output=True)
-ok(p.returncode == 0, "desktop app signs with the token: " + p.stderr.decode()[-300:])
+ok(s == 200 and job["deepLink"].startswith("pdfsign://v1/sign?t=") and job["file"] == 0 and job["remaining"] == 2, "B starts a desktop job for file 1")
+p = desktop_sign(job["deepLink"])
+out = (p.stderr + p.stdout).decode()
+ok(p.returncode != 0 and ("422" in out or "MST" in out),
+   "a token of another organisation is refused: " + (p.stderr + p.stdout).decode()[-200:])
+s, d = sender.call("GET", f"/envelopes/{env_id}")
+ok(d["signers"][1]["status"] == "pending" and d["documents"][0]["version"] == 3, "nothing stored from the wrong token")
+
+org = org_certificate(MST_B)
+s, job = anon.call("POST", f"/sign/{tb}/job")
+p = desktop_sign(job["deepLink"], soft=org)
+ok(p.returncode == 0, "B signs file 1 with the organisation's certificate: " + p.stderr.decode()[-300:])
+s, v = anon.call("GET", f"/sign/{tb}")
+ok(v["me"]["status"] == "pending" and v["me"]["docsSigned"] == [0], "B still has file 2 to sign")
+s, job = anon.call("POST", f"/sign/{tb}/job")
+ok(s == 200 and job["file"] == 1 and job["remaining"] == 1, "next job is file 2")
+p = desktop_sign(job["deepLink"], soft=org)
+ok(p.returncode == 0, "B signs file 2: " + p.stderr.decode()[-300:])
 
 s, d = sender.call("GET", f"/envelopes/{env_id}")
-ok(d["status"] == "completed" and d["signedCount"] == 2 and d["signers"][1]["cert"]["cn"], f"request completed, B's certificate recorded ({d['status']})")
-s, final = anon.call("GET", f"/sign/{tb}/file?download=1")
-s, rep = Client().multipart("/verify", {"file": final})
-sigs = rep.get("signatures", rep.get("reports", []))
-ok(len(sigs) == 2 and all(x.get("digestOk", x.get("digest_ok", True)) for x in sigs), f"final PDF has 2 valid signatures ({len(sigs)})")
-ok(len(mails(a_email, "envelope_completed")) == 1 and len(mails(b_email, "envelope_completed")) == 1 and len(mails(sender_email, "envelope_completed")) == 1, "everyone gets the completed email")
+ok(d["status"] == "completed" and d["signedCount"] == 2 and d["signers"][1]["cert"]["cn"], f"document completed, B's certificate recorded ({d['status']})")
+finals = []
+for i in (0, 1):
+    s, fin = anon.call("GET", f"/sign/{tb}/file?doc={i}&download=1")
+    finals.append(fin)
+    sg = sigs_of(fin)
+    ok(len(sg) == 2 and all(x.get("digestOk", x.get("digest_ok", True)) for x in sg), f"file {i + 1}: 2 valid signatures ({len(sg)})")
+ok(all(x["finalSha256"] for x in d["documents"]), "final SHA-256 per file")
+for who in (a_email, b_email, sender_email, cc_email):
+    ok(len(mails(who, "envelope_completed")) == 1, f"completed email to {who.split('-')[0]}")
+
+# Public verification page (QR).
+pub = Client()
+s, x = pub.call("GET", f"/xm/{code.lower()}")
+ok(s == 200 and x["status"] == "completed" and x["docNumber"] == f"HĐ-{year}-0001" and len(x["documents"]) == 2, "verify page shows the document")
+ok(all("***" in sg["email"] for sg in x["signers"]) and x["signers"][1]["org"] == "Công ty Bình Minh", "verify page masks emails, shows organisations")
+ok(pub.call("GET", "/xm/ZZZZZZZZ")[0] == 404, "unknown code → 404")
+s, c = pub.multipart(f"/xm/{code}/check", {"file": finals[1]})
+ok(s == 200 and c["result"] == "final", "uploaded signed file matches")
+s, c = pub.multipart(f"/xm/{code}/check", {"file": PDF})
+ok(s == 200 and c["result"] == "intermediate", "the unstamped upload is an earlier stage")
+s, c = pub.multipart(f"/xm/{code}/check", {"file": PDF + b"%tampered"})
+ok(s == 200 and c["result"] == "none", "a changed file does not match")
 
 s, au = anon.call("GET", f"/sign/{ta}/audit")
 evs = [e["event"] for e in au["events"]]
-for need in ["created", "invited", "viewed", "otp_sent", "otp_failed", "otp_verified", "signed", "job_started", "completed"]:
+for need in ["created", "invited", "viewed", "otp_sent", "otp_failed", "otp_verified", "signed", "job_started", "cert_rejected", "signed_file", "completed"]:
     ok(need in evs, f"audit has '{need}'")
-ok(au["envelope"]["originalSha256"] and au["envelope"]["finalSha256"] and au["envelope"]["originalSha256"] != au["envelope"]["finalSha256"], "audit shows original and final SHA-256")
-ok(au["signers"][0]["otpVerifiedAt"] is not None, "audit shows OTP time for the e-signer")
+ok(len(au["documents"]) == 2 and all(x["originalSha256"] != x["finalSha256"] for x in au["documents"]), "audit shows original and final SHA-256 per file")
+ok(au["signers"][0]["otpVerifiedAt"] is not None and au["signers"][1]["taxCode"] == MST_B, "audit shows OTP time and tax code")
 ok(sender.call("GET", f"/envelopes/{env_id}/audit")[0] == 200, "sender reads the audit trail")
-ok(Client().call("GET", f"/envelopes/{env_id}")[0] == 401 and anon.call("GET", f"/envelopes/{env_id}")[0] == 401, "request details need the sender's account")
+ok(Client().call("GET", f"/envelopes/{env_id}")[0] == 401 and anon.call("GET", f"/envelopes/{env_id}")[0] == 401, "document details need the sender's account")
 
-# Free plan: one request a month.
+# Register: filters.
+for q, n in [("?type=hop_dong", 1), ("?type=bb_nghiem_thu", 0), ("?status=expiring", 1), ("?q=B%C3%ACnh%20Minh", 1), ("?q=khong-co", 0)]:
+    s, lst = sender.call("GET", "/envelopes" + q)
+    ok(s == 200 and len(lst["envelopes"]) == n, f"register filter {q} → {n}")
+s, m = adm.call("POST", "/admin/maintenance/run")
+ok(s == 200, "maintenance runs")
+ok(len(mails(sender_email, "contract_expiring")) == 1, "expiry notice 30 days ahead")
+adm.call("POST", "/admin/maintenance/run")
+ok(not mails(sender_email, "contract_expiring", n=2, timeout=2), "notice not repeated")
+
+# Free plan: one document a month, no logo.
 s, up2 = sender.multipart("/documents", {"title": "second.pdf", "file": PDF})
 s, r = sender.call("POST", "/envelopes", {"documentId": up2["publicId"], "signers": [{"name": "C", "email": f"c-{tag}@example.com", "method": "electronic", "boxes": [box()]}]})
-ok(s == 402 and r.get("errorCode") == "ENVELOPE_LIMIT", f"Free: second request this month → 402 ({s})")
+ok(s == 402 and r.get("errorCode") == "ENVELOPE_LIMIT", f"Free: second document this month → 402 ({s})")
+s, r = sender.multipart("/account/branding", {"companyName": "Công ty An Phát", "logo": base64.b64decode(SIG.split(",")[1])})
+ok(s == 402, "Free: company logo needs Pro")
 
-# Pro: decline and cancel.
-adm = Client()
-s, _ = adm.call("POST", "/auth/register", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
-if s != 200: adm.call("POST", "/auth/login", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
+# Pro: minutes linked to the contract, branding, decline and cancel.
 adm.call("POST", "/admin/payments", {"user": sender_email, "plan": "pro", "planPeriod": "monthly", "months": 1, "amountVnd": 100000})
+s, br = sender.multipart("/account/branding", {"companyName": "CÔNG TY AN PHÁT", "logo": base64.b64decode(SIG.split(",")[1])})
+ok(s == 200 and br["hasLogo"] and br["companyName"] == "CÔNG TY AN PHÁT", "Pro saves company name and logo")
 d_email = f"d-{tag}@example.com"
-s, env2 = sender.call("POST", "/envelopes", {"documentId": up2["publicId"], "signers": [{"name": "D", "email": d_email, "method": "electronic", "boxes": [box()]}]})
-ok(s == 200, "Pro sends another request")
-ok(sender.call("POST", "/envelopes", {"documentId": up2["publicId"], "signers": [{"name": "E", "email": f"e-{tag}@example.com", "method": "electronic", "boxes": [box()]}]})[0] == 400, "same document cannot be in two open requests")
-td = link_token(mails(d_email, "envelope_invite")[0])
+s, env2 = sender.call("POST", "/envelopes", {"documentId": up2["publicId"], "docType": "bb_nghiem_thu", "parentId": env_id, "valueVnd": 5,
+                                             "signers": [{"name": "D", "email": d_email, "method": "electronic", "boxes": [box()]}]})
+ok(s == 200 and env2["docNumber"] == f"BBNT-{year}-0001" and env2["valueVnd"] is None, "biên bản numbered on its own, no contract value")
+ok(env2["parent"]["id"] == env_id, "biên bản linked to its contract")
+s, d = sender.call("GET", f"/envelopes/{env_id}")
+ok([x["id"] for x in d["related"]] == [env2["id"]], "contract lists its bộ hồ sơ")
+ok(sender.call("POST", "/envelopes", {"documentId": up2["publicId"], "signers": [{"name": "E", "email": f"e-{tag}@example.com", "method": "electronic", "boxes": [box()]}]})[0] == 400, "same file cannot be in two open documents")
+inv_d = mails(d_email, "envelope_invite")[0]
+ok("CÔNG TY AN PHÁT" in inv_d["subject"], "invite comes from the company name")
+td = link_token(inv_d)
+s, v = anon.call("GET", f"/sign/{td}")
+ok(v["envelope"]["sender"]["logoUrl"] and anon.call("GET", v["envelope"]["sender"]["logoUrl"].replace("/api/v1", ""))[0] == 200, "signing page shows the company logo")
 s, _ = anon.call("POST", f"/sign/{td}/decline", {"reason": "Sai số tiền ở điều 3"})
 ok(s == 200, "D declines with a reason")
 s, d2 = sender.call("GET", f"/envelopes/{env2['id']}")
-ok(d2["status"] == "declined" and d2["signers"][0]["declineReason"] == "Sai số tiền ở điều 3", "request declined, reason kept")
+ok(d2["status"] == "declined" and d2["signers"][0]["declineReason"] == "Sai số tiền ở điều 3", "document declined, reason kept")
 ok(len(mails(sender_email, "envelope_declined")) == 1, "sender told about the decline")
 
 s, up3 = sender.multipart("/documents", {"title": "third.pdf", "file": PDF})
 f_email = f"f-{tag}@example.com"
-s, env3 = sender.call("POST", "/envelopes", {"documentId": up3["publicId"], "signers": [{"name": "F", "email": f_email, "method": "digital", "boxes": [box()]}]})
+s, env3 = sender.call("POST", "/envelopes", {"documentId": up3["publicId"], "docNumber": "123/2026/BB-AP", "stamp": False,
+                                             "signers": [{"name": "F", "email": f_email, "method": "digital", "boxes": [box()]}]})
+ok(s == 200 and env3["docNumber"] == "123/2026/BB-AP" and not env3["documents"][0]["stamped"], "manual number, stamp turned off")
 tf = link_token(mails(f_email, "envelope_invite")[0])
 s, lk = sender.call("GET", f"/envelopes/{env3['id']}/signers/{env3['signers'][0]['id']}/link")
 ok(s == 200 and lk["link"].endswith(tf), "sender can copy the signer's link")
@@ -198,9 +302,11 @@ s, c = sender.call("POST", f"/envelopes/{env3['id']}/cancel")
 ok(s == 200 and c["status"] == "cancelled", "sender cancels")
 ok(len(mails(f_email, "envelope_stopped")) == 1, "pending signer told it was cancelled")
 s, v = anon.call("GET", f"/sign/{tf}")
-ok(v["envelope"]["status"] == "cancelled" and not v["me"]["myTurn"], "link shows the request is cancelled")
-ok(anon.call("POST", f"/sign/{tf}/job")[0] == 400, "cannot sign a cancelled request")
+ok(v["envelope"]["status"] == "cancelled" and not v["me"]["myTurn"], "link shows the document is cancelled")
+ok(anon.call("POST", f"/sign/{tf}/job")[0] == 400, "cannot sign a cancelled document")
 s, lst = sender.call("GET", "/envelopes")
-ok(len(lst["envelopes"]) == 3 and lst["plan"] == "pro", "sender lists 3 requests")
-print("ALL SIGNING REQUEST TESTS PASSED")
+ok(len(lst["envelopes"]) == 3 and lst["plan"] == "pro" and len(lst["docTypes"]) == 8, "register lists 3 documents")
+s, f = sender.call("GET", f"/envelopes/{env_id}/file?doc=1&download=1")
+ok(s == 200 and f == finals[1], "sender downloads a finished file")
+print("ALL SIGNED DOCUMENT TESTS PASSED")
 PY
