@@ -45,13 +45,22 @@ pub async fn register(
     }
     let id = generate_id("usr_");
     let hash = hash_password(&body.password)?;
-    sqlx::query(r#"INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, $3, $4)"#)
-        .bind(&id)
-        .bind(&email)
-        .bind(body.name.as_deref())
-        .bind(&hash)
-        .execute(&state.db)
-        .await?;
+    let role = if state.cfg.admin_emails.contains(&email) {
+        "ADMIN"
+    } else {
+        "USER"
+    };
+    sqlx::query(
+        r#"INSERT INTO users (id, email, name, password_hash, role, last_login_at)
+           VALUES ($1, $2, $3, $4, $5, NOW())"#,
+    )
+    .bind(&id)
+    .bind(&email)
+    .bind(body.name.as_deref())
+    .bind(&hash)
+    .bind(role)
+    .execute(&state.db)
+    .await?;
 
     let jar = create_session(&state, jar, &id).await?;
     attach_guest_docs_to_user(&state, &jar, &id).await?;
@@ -67,20 +76,30 @@ pub async fn login(
     Json(body): Json<LoginBody>,
 ) -> AppResult<(CookieJar, Json<Value>)> {
     let email = body.email.trim().to_lowercase();
-    let row: Option<(String, String, Option<String>, String)> = sqlx::query_as(
-        r#"SELECT id, password_hash, name, plan FROM users
-           WHERE email = $1 AND is_disabled = FALSE"#,
+    let row: Option<(String, String, Option<String>, String, bool)> = sqlx::query_as(
+        r#"SELECT id, password_hash, name, plan, is_disabled FROM users WHERE email = $1"#,
     )
     .bind(&email)
     .fetch_optional(&state.db)
     .await?;
 
-    let Some((id, hash, name, plan)) = row else {
+    let Some((id, hash, name, plan, disabled)) = row else {
         return Err(AppError::unauthorized("Email hoặc mật khẩu sai"));
     };
     if !verify_password(&body.password, &hash) {
         return Err(AppError::unauthorized("Email hoặc mật khẩu sai"));
     }
+    // Only after the password checks out, so a lock does not reveal which emails exist.
+    if disabled {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            "Tài khoản đã bị khóa. Liên hệ info@pdfsign.vn hoặc Zalo 0984.056.777 để được hỗ trợ.",
+        ));
+    }
+    let _ = sqlx::query("UPDATE users SET last_login_at = NOW() WHERE id = $1")
+        .bind(&id)
+        .execute(&state.db)
+        .await;
     let jar = create_session(&state, jar, &id).await?;
     attach_guest_docs_to_user(&state, &jar, &id).await?;
     Ok((

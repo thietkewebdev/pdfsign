@@ -37,6 +37,21 @@ pub async fn build_state() -> anyhow::Result<AppState> {
         .run(&db)
         .await?;
 
+    if !cfg.admin_emails.is_empty() {
+        let promoted = sqlx::query(
+            "UPDATE users SET role = 'ADMIN' WHERE lower(email) = ANY($1) AND role <> 'ADMIN'",
+        )
+        .bind(&cfg.admin_emails)
+        .execute(&db)
+        .await?
+        .rows_affected();
+        tracing::info!(
+            admins = cfg.admin_emails.len(),
+            promoted,
+            "ADMIN_EMAILS applied"
+        );
+    }
+
     Ok(AppState { db, cfg, storage })
 }
 

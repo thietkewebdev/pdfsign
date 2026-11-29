@@ -28,6 +28,8 @@ pub struct Config {
     pub cors_origins: Vec<String>,
     /// Canonical public host (indexable by search engines). Other hosts get noindex.
     pub site_host: String,
+    /// Emails that are always system admins (comma-separated `ADMIN_EMAILS`).
+    pub admin_emails: Vec<String>,
 }
 
 impl Config {
@@ -122,6 +124,12 @@ impl Config {
                 .map(|s| s.trim().trim_end_matches('.').to_ascii_lowercase())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "pdfsign.vn".into()),
+            admin_emails: env::var("ADMIN_EMAILS")
+                .unwrap_or_default()
+                .split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| s.contains('@'))
+                .collect(),
         }
     }
 

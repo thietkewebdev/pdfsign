@@ -27,6 +27,7 @@ env:
   APP_PUBLIC_HOST: localhost
   STORAGE_DIR: /tmp/pdfsign-web-storage
   DOWNLOADS_DIR: /tmp/pdfsign-web-downloads
+  ADMIN_EMAILS: ci-admin@pdfsign.local
 
 jobs:
   linux:
@@ -88,6 +89,8 @@ jobs:
         run: bash pdfsign-web-rust/scripts/test-storage-auth.sh
       - name: Guest limit
         run: bash pdfsign-web-rust/scripts/test-guest-limit.sh
+      - name: System admin
+        run: bash pdfsign-web-rust/scripts/test-admin.sh
       - name: Dump server log on failure
         if: failure()
         run: tail -n 200 /tmp/pdfsign-web.log || true

@@ -12,7 +12,7 @@ pub mod uploads;
 pub mod verify;
 
 use crate::state::AppState;
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 use tower::ServiceBuilder;
 use tower_http::services::ServeDir;
@@ -53,8 +53,16 @@ pub fn router(state: AppState) -> Router {
         .route("/signer/file", get(jobs::signer_file))
         .route("/signer/complete", post(jobs::complete))
         .route("/verify", post(verify::verify_upload))
+        .route("/admin/overview", get(admin::overview))
         .route("/admin/users", get(admin::list_users))
         .route("/admin/users/{user_id}/plan", post(admin::set_user_plan))
+        .route("/admin/users/{user_id}/status", post(admin::set_user_status))
+        .route("/admin/users/{user_id}/role", post(admin::set_user_role))
+        .route("/admin/users/{user_id}/reset-password", post(admin::reset_password))
+        .route("/admin/documents", get(admin::list_documents))
+        .route("/admin/documents/{public_id}", delete(admin::delete_document))
+        .route("/admin/payments", get(admin::list_payments).post(admin::create_payment))
+        .route("/admin/audit", get(admin::list_audit))
         .route("/storage/{*key}", get(storage::get_file));
 
     let assets = state.cfg.web_dist.join("assets");
