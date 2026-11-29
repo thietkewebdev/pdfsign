@@ -98,7 +98,7 @@ export default function App() {
           element={
             user ? (
               <Guard user={user} onLogout={logout}>
-                <DashboardPage />
+                <DashboardPage user={user} />
               </Guard>
             ) : (
               <Navigate to="/login" replace />
