@@ -153,6 +153,7 @@ pub fn spawn_cleanup_loop(state: AppState) {
                     Err(e) => tracing::error!(error = %e, "plan expiry reminders failed"),
                 }
             }
+            crate::routes::sepay::expire_orders(&state).await;
             match expire_plans(&state).await {
                 Ok(n) if n > 0 => tracing::info!(expired = n, "paid plans expired to free"),
                 Ok(_) => {}

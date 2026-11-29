@@ -12,7 +12,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use axum_extra::extract::cookie::CookieJar;
-use chrono::{DateTime, Months, Utc};
+use chrono::{DateTime, Utc};
 use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -21,10 +21,17 @@ use serde_json::{json, Value};
 pub struct Actor {
     pub id: Option<String>,
     pub email: String,
-    ip: String,
+    pub ip: String,
 }
 
-async fn require_admin(state: &AppState, jar: &CookieJar, headers: &HeaderMap) -> AppResult<Actor> {
+impl Actor {
+    /// An automated actor (e.g. the SePay webhook) for the audit log.
+    pub fn system(name: &str) -> Self {
+        Actor { id: None, email: name.into(), ip: String::new() }
+    }
+}
+
+pub(crate) async fn require_admin(state: &AppState, jar: &CookieJar, headers: &HeaderMap) -> AppResult<Actor> {
     let ip = crate::guest::client_ip(headers);
     if let Some(token) = &state.cfg.admin_token {
         let bearer = headers
@@ -58,7 +65,7 @@ async fn require_admin(state: &AppState, jar: &CookieJar, headers: &HeaderMap) -
     ))
 }
 
-async fn audit(
+pub(crate) async fn audit(
     state: &AppState,
     actor: &Actor,
     action: &str,
@@ -202,6 +209,12 @@ pub async fn overview(
     .fetch_one(db)
     .await?;
 
+    let (bank_attention,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM bank_transactions WHERE status IN ('unmatched', 'underpaid', 'duplicate_order', 'wrong_account')",
+    )
+    .fetch_one(db)
+    .await?;
+
     let (expiring,): (i64,) = sqlx::query_as(
         r#"SELECT COUNT(*) FROM users WHERE plan <> 'free' AND plan_expires_at IS NOT NULL
              AND plan_expires_at <= NOW() + INTERVAL '7 days'"#,
@@ -232,7 +245,8 @@ pub async fn overview(
         "storageBytes": storage_bytes.unwrap_or(0),
         "revenue": { "thisMonth": rev_month.unwrap_or(0), "lastMonth": rev_prev.unwrap_or(0), "total": rev_all.unwrap_or(0), "mrrEstimate": mrr },
         "expiringSoon": expiring,
-        "integrations": { "mail": state.cfg.mail_enabled(), "google": state.cfg.google_enabled(), "mailFrom": state.cfg.mail_from },
+        "bankAttention": bank_attention,
+        "integrations": { "mail": state.cfg.mail_enabled(), "google": state.cfg.google_enabled(), "mailFrom": state.cfg.mail_from, "sepay": state.cfg.sepay_enabled() },
         "series": series.into_iter().map(|(d, up, sg, nu)| json!({ "date": d, "uploads": up, "signed": sg, "newUsers": nu })).collect::<Vec<_>>(),
     })))
 }
@@ -855,75 +869,36 @@ pub async fn create_payment(
     };
     let reference = clip(body.reference, 120);
     let note = clip(body.note, 500);
-    let (id, email, _, _) = load_user(&state, &body.user).await?;
+    let (id, _, _, _) = load_user(&state, &body.user).await?;
 
     let mut tx = state.db.begin().await?;
-    let (cur_plan, cur_exp): (String, Option<DateTime<Utc>>) =
-        sqlx::query_as("SELECT plan, plan_expires_at FROM users WHERE id = $1 FOR UPDATE")
-            .bind(&id)
-            .fetch_one(&mut *tx)
-            .await?;
-    let now = Utc::now();
-    let start = match cur_exp {
-        Some(e) if cur_plan == def.id && e > now => e,
-        _ => now,
-    };
-    let new_exp = start
-        .checked_add_months(Months::new(body.months))
-        .ok_or_else(|| AppError::bad("Ngày hết hạn không hợp lệ"))?;
-    let pay_id = crate::crypto::generate_id("pay_");
-    sqlx::query(
-        r#"INSERT INTO payments (id, user_id, user_email, amount_vnd, plan, plan_period, months, method, reference, note, paid_at, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, NOW()), $12)"#,
+    let applied = crate::payments::apply_in_tx(
+        &mut tx,
+        crate::payments::NewPayment {
+            user_id: &id,
+            plan: def,
+            period: &period,
+            months: body.months,
+            amount_vnd: body.amount_vnd,
+            method: &method,
+            reference: reference.clone(),
+            note,
+            paid_at: body.paid_at,
+            created_by: &actor.email,
+        },
     )
-    .bind(&pay_id)
-    .bind(&id)
-    .bind(&email)
-    .bind(body.amount_vnd)
-    .bind(def.id)
-    .bind(&period)
-    .bind(body.months as i32)
-    .bind(&method)
-    .bind(&reference)
-    .bind(&note)
-    .bind(body.paid_at)
-    .bind(&actor.email)
-    .execute(&mut *tx)
-    .await?;
-    let plan_changed = cur_plan != def.id;
-    sqlx::query(
-        r#"UPDATE users SET plan = $2, plan_period = $3, plan_expires_at = $4,
-               quota_used = CASE WHEN $5 THEN 0 ELSE quota_used END,
-               quota_period_start = CASE WHEN $5 THEN date_trunc('month', NOW()) ELSE quota_period_start END
-           WHERE id = $1"#,
-    )
-    .bind(&id)
-    .bind(def.id)
-    .bind(&period)
-    .bind(new_exp)
-    .bind(plan_changed)
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    crate::mail::send_background(
-        &state,
-        crate::mail::payment_confirmed(
-            &state.cfg,
-            &email,
-            def.name,
-            body.months,
-            body.amount_vnd,
-            &crate::mail::vn_date(new_exp),
-            &pay_id,
-        ),
-    );
+    crate::payments::send_receipt(&state, &applied);
+    let pay_id = &applied.payment_id;
+    let new_exp = applied.expires_at;
     audit(
         &state,
         &actor,
         "payment.create",
         "user",
         &id,
-        &email,
+        &applied.email,
         json!({ "paymentId": pay_id, "amountVnd": body.amount_vnd, "plan": def.id, "period": period, "months": body.months, "expiresAt": new_exp.to_rfc3339(), "reference": reference }),
     )
     .await;

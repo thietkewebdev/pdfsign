@@ -119,3 +119,8 @@
 .adm-ver-text span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .adm-pdf { width: 100%; flex: 1; min-height: 520px; border: 1px solid var(--line); border-radius: 12px; background: #f1f5f9; }
 @media (max-width: 560px) { .adm-versions li { flex-wrap: wrap; } .adm-ver-main { flex-basis: 100%; } }
+
+/* Bank transfers needing a human (SePay) */
+.adm-bank { box-shadow: inset 3px 0 0 var(--warn), 0 0 0 1px var(--line); }
+.adm-bank h3 { display: flex; align-items: center; gap: 8px; }
+.adm-bank > .tiny { margin: 4px 0 12px; }

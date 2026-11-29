@@ -36,6 +36,12 @@ env:
   GOOGLE_AUTH_URL: http://127.0.0.1:9912/auth
   GOOGLE_TOKEN_URL: http://127.0.0.1:9912/token
   GOOGLE_USERINFO_URL: http://127.0.0.1:9912/userinfo
+  # SePay webhook is simulated by scripts/test-sepay.sh (test values only)
+  SEPAY_WEBHOOK_KEY: test-sepay-key
+  SEPAY_HMAC_SECRET: test-sepay-hmac
+  SEPAY_BANK_ACCOUNT: "0123456789"
+  SEPAY_BANK_CODE: MBBank
+  SEPAY_ACCOUNT_NAME: CONG TY DIGITECH
 
 jobs:
   linux:
@@ -101,6 +107,8 @@ jobs:
         run: bash pdfsign-web-rust/scripts/test-admin.sh
       - name: Email (DigiMail) + password reset + Google sign-in
         run: bash pdfsign-web-rust/scripts/test-auth-mail.sh
+      - name: Automatic payment (SePay VietQR webhook)
+        run: bash pdfsign-web-rust/scripts/test-sepay.sh
       - name: Dump server log on failure
         if: failure()
         run: tail -n 200 /tmp/pdfsign-web.log || true

@@ -7,6 +7,7 @@ pub mod guest;
 pub mod health;
 pub mod jobs;
 pub mod oauth;
+pub mod sepay;
 pub mod site;
 pub mod storage;
 pub mod templates;
@@ -35,6 +36,10 @@ pub fn router(state: AppState) -> Router {
         .route("/guest/quota", get(guest::quota))
         .route("/billing/plans", get(billing::plans))
         .route("/billing/quota", get(billing::my_quota))
+        .route("/billing/payments", get(billing::my_payments))
+        .route("/billing/checkout", post(sepay::checkout))
+        .route("/billing/orders/{order_id}", get(sepay::order_status))
+        .route("/billing/sepay/webhook", post(sepay::webhook))
         .route("/documents", get(documents::list).post(documents::upload))
         .route("/documents/{public_id}", get(documents::get_one))
         .route("/documents/{public_id}/file", get(documents::file))
@@ -71,6 +76,8 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/documents/{public_id}/versions", get(admin::document_versions))
         .route("/admin/documents/{public_id}/file", get(admin::document_file))
         .route("/admin/payments", get(admin::list_payments).post(admin::create_payment))
+        .route("/admin/bank-transactions", get(sepay::admin_list))
+        .route("/admin/bank-transactions/{tx_id}/resolve", post(sepay::admin_resolve))
         .route("/admin/audit", get(admin::list_audit))
         .route("/admin/mail/test", post(admin::test_mail))
         .route("/storage/{*key}", get(storage::get_file));

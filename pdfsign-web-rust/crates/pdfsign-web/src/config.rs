@@ -43,6 +43,18 @@ pub struct Config {
     pub google_auth_url: String,
     pub google_token_url: String,
     pub google_userinfo_url: String,
+    /// SePay (VietQR bank transfer → webhook → automatic plan activation).
+    /// Webhook auth: `Authorization: Apikey <SEPAY_WEBHOOK_KEY>` and/or HMAC
+    /// (`X-SePay-Signature`) with SEPAY_HMAC_SECRET. Checkout is on only when a
+    /// secret and the receiving bank account are both configured.
+    pub sepay_webhook_key: Option<String>,
+    pub sepay_hmac_secret: Option<String>,
+    pub sepay_bank_account: Option<String>,
+    /// Bank short name for qr.sepay.vn (e.g. MBBank, Vietcombank).
+    pub sepay_bank_code: Option<String>,
+    pub sepay_account_name: Option<String>,
+    /// Prefix of the payment code put in the transfer content (default PDS).
+    pub sepay_code_prefix: String,
 }
 
 impl Config {
@@ -161,6 +173,15 @@ impl Config {
                 .unwrap_or_else(|| "https://oauth2.googleapis.com/token".into()),
             google_userinfo_url: non_empty("GOOGLE_USERINFO_URL")
                 .unwrap_or_else(|| "https://openidconnect.googleapis.com/v1/userinfo".into()),
+            sepay_webhook_key: non_empty("SEPAY_WEBHOOK_KEY"),
+            sepay_hmac_secret: non_empty("SEPAY_HMAC_SECRET"),
+            sepay_bank_account: non_empty("SEPAY_BANK_ACCOUNT").map(|s| s.replace(' ', "")),
+            sepay_bank_code: non_empty("SEPAY_BANK_CODE").or_else(|| non_empty("SEPAY_BANK_NAME")),
+            sepay_account_name: non_empty("SEPAY_ACCOUNT_NAME"),
+            sepay_code_prefix: non_empty("SEPAY_CODE_PREFIX")
+                .map(|s| s.to_ascii_uppercase())
+                .filter(|s| s.len() >= 2 && s.len() <= 8 && s.chars().all(|c| c.is_ascii_alphabetic()))
+                .unwrap_or_else(|| "PDS".into()),
         }
     }
 
@@ -170,6 +191,13 @@ impl Config {
 
     pub fn google_enabled(&self) -> bool {
         self.google_client_id.is_some() && self.google_client_secret.is_some()
+    }
+
+    /// Automatic bank-transfer checkout is available.
+    pub fn sepay_enabled(&self) -> bool {
+        (self.sepay_webhook_key.is_some() || self.sepay_hmac_secret.is_some())
+            && self.sepay_bank_account.is_some()
+            && self.sepay_bank_code.is_some()
     }
 
     pub fn api_base(&self) -> String {

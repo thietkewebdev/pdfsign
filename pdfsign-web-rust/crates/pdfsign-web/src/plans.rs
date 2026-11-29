@@ -94,6 +94,8 @@ pub struct QuotaStatus {
     pub trial_remaining: i32,
     pub can_sign: bool,
     pub upgrade_required: bool,
+    /// When the paid plan ends (None for free / no expiry).
+    pub plan_expires_at: Option<String>,
 }
 
 type UserQuotaRow = (
@@ -152,7 +154,13 @@ pub async fn quota_status(state: &AppState, user_id: &str) -> AppResult<QuotaSta
         (rem > 0, rem <= 0, Some(rem))
     };
 
+    let expires: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT plan_expires_at FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await?;
     Ok(QuotaStatus {
+        plan_expires_at: expires.map(|t| t.to_rfc3339()),
         plan,
         plan_period,
         monthly_file_quota: monthly,

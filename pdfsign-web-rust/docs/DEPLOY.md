@@ -86,6 +86,31 @@ Plans: `free` | `personal` | `business` | `unlimited`.
 
 Or open `/admin` when logged in as a user with `role=ADMIN`.
 
+## Automatic payment (SePay)
+
+Users pay by VietQR bank transfer; SePay notifies the server and the plan turns on by itself.
+
+1. On my.sepay.vn, link the receiving bank account (e.g. MB Bank).
+2. Webhooks → Add: URL `https://pdfsign.vn/api/v1/billing/sepay/webhook`, event "Có tiền vào" (incoming),
+   authentication **API Key** (or HMAC). Copy the key/secret.
+3. Set on the server (see `deploy/pdfsign-web.env.example`): `SEPAY_WEBHOOK_KEY` (and/or `SEPAY_HMAC_SECRET`),
+   `SEPAY_BANK_ACCOUNT`, `SEPAY_BANK_CODE` (short name from qr.sepay.vn/banks.json), `SEPAY_ACCOUNT_NAME`. Restart.
+4. Optional: in SePay "Cấu trúc mã thanh toán", set prefix `PDS` so SePay fills its `code` field too
+   (the server also finds the code in the transfer content without it).
+5. Check: admin → Tổng quan → Kết nối shows "Thanh toán VietQR (SePay): Tự động kích hoạt".
+   Use SePay's "Gửi thử webhook" / test mode to send a transfer; it should appear as processed.
+
+How it works: checkout creates an order with a code like `PDS7K3QXA` (valid 24 h; a later transfer with the
+code is still honoured). The webhook stores every transfer (deduplicated on SePay's id), checks the receiving
+account, finds the code and the amount, records the payment (method `sepay`), extends the plan (from the current
+expiry if the same plan is running) and emails a receipt — in one DB transaction. Transfers without a code,
+short payments, a second payment to a paid order or the wrong account are kept in
+admin → Thanh toán → "Giao dịch ngân hàng cần xử lý" to assign to a user or ignore.
+
+Reconciliation: compare that list and the payments list with the bank statement / SePay transaction list
+weekly. If the server was down, SePay retries failed webhooks; any transfer still missing can be recorded
+from admin → Thanh toán → "Ghi nhận thanh toán".
+
 ## Health
 
 `GET /api/v1/health` → `{ "ok": true, "protocol": 1, ... }`

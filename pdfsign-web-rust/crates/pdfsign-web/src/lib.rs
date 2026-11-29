@@ -4,6 +4,7 @@ pub mod crypto;
 pub mod error;
 pub mod guest;
 pub mod mail;
+pub mod payments;
 pub mod placement;
 pub mod plans;
 pub mod ratelimit;

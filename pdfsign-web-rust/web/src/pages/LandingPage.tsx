@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiError, User } from "../api";
+import { api, ApiError, User } from "../api";
 import AuthGateModal from "../components/AuthGateModal";
 import ContactPlanModal from "../components/ContactPlanModal";
+import { checkoutEnabled, useCheckoutEnabled } from "../checkout";
 import Icon from "../components/Icon";
 import SigningDemo from "../components/SigningDemo";
 import UploadCard from "../components/UploadCard";
 import { HOME, HOME_FACTS, WINDOWS_APP_VERSION, WINDOWS_INSTALLER_URL } from "../homeContent";
 import { BillingPeriod, periodSuffix, Plan, PLANS, PRICING_LEAD, priceFor, YEARLY_BONUS } from "../plans";
 import "../home.css";
+
+const CheckoutModal = lazy(() => import("../components/CheckoutModal"));
 
 const CAS = ["Viettel-CA", "VNPT-CA", "EasyCA", "FastCA", "BKAV-CA", "FPT-CA", "CyberLotus"];
 
@@ -35,9 +38,22 @@ export default function LandingPage({ user, onAuth }: { user: User | null; onAut
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [billing, setBilling] = useState<BillingPeriod>("monthly");
   const [contactPlan, setContactPlan] = useState<Plan | null>(null);
+  const [buyPlan, setBuyPlan] = useState<Plan | null>(null);
+  const checkoutOn = useCheckoutEnabled();
   const [resume, setResume] = useState<{ key: number; file: File | null }>({ key: 0, file: null });
   const nav = useNavigate();
   const facts = HOME_FACTS;
+
+  /** Paid plan CTA: VietQR checkout when it is on, otherwise contact sales. */
+  async function choosePlan(t: Plan) {
+    const on = checkoutOn ?? (await checkoutEnabled());
+    if (!on) return setContactPlan(t);
+    if (!user) {
+      nav(`/register?next=${encodeURIComponent(`/settings?buy=${t.id}&period=${billing}`)}`);
+      return;
+    }
+    setBuyPlan(t);
+  }
 
   function gate(e: unknown, file: File) {
     if (e instanceof ApiError && e.code === "GUEST_LIMIT_REACHED") {
@@ -281,7 +297,7 @@ export default function LandingPage({ user, onAuth }: { user: User | null; onAut
                     {t.cta}
                   </button>
                 ) : (
-                  <button type="button" className={`btn ${t.featured ? "btn-primary" : "btn-ghost"}`} onClick={() => setContactPlan(t)}>
+                  <button type="button" className={`btn ${t.featured ? "btn-primary" : "btn-ghost"}`} onClick={() => choosePlan(t)}>
                     {t.cta}
                   </button>
                 )}
@@ -347,6 +363,16 @@ export default function LandingPage({ user, onAuth }: { user: User | null; onAut
         onAuth={onAuthed}
         resumeHint="Đã dùng hết 2 file ký thử dành cho khách. Đăng nhập hoặc tạo tài khoản (có thêm 5 lượt dùng thử) để tiếp tục ký file này."
       />
+      {buyPlan && (
+        <Suspense fallback={null}>
+          <CheckoutModal
+            plan={buyPlan}
+            period={billing}
+            onClose={() => setBuyPlan(null)}
+            onPaid={() => api<User>("/auth/me").then(onAuth).catch(() => {})}
+          />
+        </Suspense>
+      )}
       <ContactPlanModal open={!!contactPlan} plan={contactPlan} periodLabel={billing === "yearly" ? "năm" : "tháng"} onClose={() => setContactPlan(null)} />
     </div>
   );

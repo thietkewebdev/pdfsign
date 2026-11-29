@@ -46,8 +46,9 @@ export default function AppShell({
   const toast = useToast();
 
   useEffect(() => {
+    // Re-read when the plan changes (e.g. right after a VietQR payment).
     api<QuotaLite>("/billing/quota").then(setQuota).catch(() => undefined);
-  }, []);
+  }, [user.plan]);
 
   const all = [
     ...groups,

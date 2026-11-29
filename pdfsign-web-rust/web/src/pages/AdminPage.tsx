@@ -15,7 +15,8 @@ type Overview = {
   storageBytes: number;
   revenue: { thisMonth: number; lastMonth: number; total: number; mrrEstimate: number };
   expiringSoon: number;
-  integrations: { mail: boolean; google: boolean; mailFrom: string };
+  integrations: { mail: boolean; google: boolean; mailFrom: string; sepay?: boolean };
+  bankAttention?: number;
   series: { date: string; uploads: number; signed: number; newUsers: number }[];
 };
 type AUser = {
@@ -80,6 +81,7 @@ const dt = (s?: string | null) => (s ? new Date(s).toLocaleString("vi-VN", { dat
 const d = (s?: string | null) => (s ? new Date(s).toLocaleDateString("vi-VN") : "—");
 const bytes = (b: number) => (b < 1048576 ? `${Math.round(b / 1024)} KB` : b < 1073741824 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1073741824).toFixed(2)} GB`);
 const METHODS: Record<string, string> = { bank_transfer: "Chuyển khoản", cash: "Tiền mặt", other: "Khác" };
+const ALL_METHODS: Record<string, string> = { ...METHODS, sepay: "VietQR tự động" };
 const ACTIONS: Record<string, string> = {
   "user.plan": "Đổi gói",
   "user.disable": "Khóa tài khoản",
@@ -91,6 +93,9 @@ const ACTIONS: Record<string, string> = {
   "plan.expired": "Gói hết hạn, về Miễn phí",
   "mail.test": "Gửi mail thử",
   "document.view": "Mở tài liệu của khách",
+  "payment.auto": "Thanh toán VietQR tự động",
+  "bank_tx.assign": "Gán giao dịch ngân hàng",
+  "bank_tx.ignore": "Bỏ qua giao dịch ngân hàng",
 };
 
 function priceFor(planId: string, period: string, months: number) {
@@ -197,6 +202,11 @@ function OverviewTab({ go }: { go: (id: string, extra?: Record<string, string>) 
   const revDelta = o.revenue.lastMonth ? Math.round(((o.revenue.thisMonth - o.revenue.lastMonth) / o.revenue.lastMonth) * 100) : null;
   return (
     <div className="adm-stack">
+      {(o.bankAttention ?? 0) > 0 && (
+        <button className="adm-alert" onClick={() => go("payments")}>
+          <Icon name="bank" size={16} /> {o.bankAttention} giao dịch chuyển khoản chưa khớp đơn, cần xử lý. Xem ngay
+        </button>
+      )}
       {o.expiringSoon > 0 && (
         <button className="adm-alert" onClick={() => go("users", { status: "expiring" })}>
           <Icon name="hourglass" size={16} /> {o.expiringSoon} tài khoản trả phí hết hạn trong 7 ngày tới. Xem danh sách
@@ -339,6 +349,11 @@ function Integrations({ info }: { info: Overview["integrations"] }) {
         <span className={`adm-dot ${info.google ? "on" : ""}`} />
         <span>Đăng nhập Google</span>
         <b>{info.google ? "Đang bật" : "Chưa cấu hình"}</b>
+      </div>
+      <div className="adm-int-row">
+        <span className={`adm-dot ${info.sepay ? "on" : ""}`} />
+        <span>Thanh toán VietQR (SePay)</span>
+        <b>{info.sepay ? "Tự động kích hoạt" : "Chưa cấu hình"}</b>
       </div>
       {info.mail && (
         <div className="adm-int-test">
@@ -933,6 +948,7 @@ function PaymentsTab() {
 
   return (
     <div className="adm-stack">
+      <BankAttention onResolved={reload} />
       <div className="adm-filters">
         <form
           className="adm-filters-inner"
@@ -1050,7 +1066,7 @@ function PaymentsTab() {
                     {planName(p.plan)}, {p.months} tháng
                   </td>
                   <td className="num">{formatVnd(p.amountVnd)}</td>
-                  <td>{METHODS[p.method] || p.method}</td>
+                  <td>{ALL_METHODS[p.method] || p.method}</td>
                   <td>
                     <div className="adm-user">
                       <span>{p.reference || "—"}</span>
@@ -1066,6 +1082,153 @@ function PaymentsTab() {
       </div>
       {data && <Pager page={data.page} total={data.total} size={data.pageSize} onPage={setPage} />}
     </div>
+  );
+}
+
+type BankTx = {
+  id: number;
+  sepayId: string;
+  gateway?: string | null;
+  accountNumber?: string | null;
+  amountVnd: number;
+  content?: string | null;
+  code?: string | null;
+  referenceCode?: string | null;
+  transactionDate?: string | null;
+  status: string;
+  orderId?: string | null;
+  note?: string | null;
+  receivedAt: string;
+  orderUserEmail?: string | null;
+};
+
+const TX_STATUS: Record<string, string> = {
+  unmatched: "Không có mã đơn",
+  underpaid: "Chuyển thiếu",
+  duplicate_order: "Đơn đã thanh toán",
+  wrong_account: "Sai tài khoản nhận",
+};
+
+/** Bank transfers SePay reported that could not activate a plan on their own. */
+function BankAttention({ onResolved }: { onResolved: () => void }) {
+  const toast = useToast();
+  const { data, reload } = useList<{ transactions: BankTx[]; total: number }>("/admin/bank-transactions", { status: "attention" });
+  const [open, setOpen] = useState<BankTx | null>(null);
+  const [f, setF] = useState({ user: "", plan: "personal", planPeriod: "monthly", months: 1, note: "" });
+  const [busy, setBusy] = useState(false);
+  if (!data || data.total === 0) return null;
+
+  function start(t: BankTx) {
+    setOpen(t);
+    setF({ user: t.orderUserEmail || "", plan: "personal", planPeriod: "monthly", months: 1, note: "" });
+  }
+
+  async function resolve(action: "assign" | "ignore") {
+    if (!open) return;
+    setBusy(true);
+    try {
+      const body = action === "assign" ? { action, ...f } : { action, note: f.note || undefined };
+      const r = await api<{ planExpiresAt?: string }>(`/admin/bank-transactions/${open.id}/resolve`, { method: "POST", body: JSON.stringify(body) });
+      toast.push(action === "assign" ? `Đã gán, gói hết hạn ${d(r.planExpiresAt)}` : "Đã bỏ qua giao dịch", "ok");
+      setOpen(null);
+      reload();
+      onResolved();
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "Lỗi", "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card card-pad adm-section adm-bank">
+      <h3>
+        <Icon name="bank" size={16} /> Giao dịch ngân hàng cần xử lý ({data.total})
+      </h3>
+      <p className="tiny">Tiền đã vào tài khoản nhưng hệ thống chưa tự bật gói. Gán cho đúng khách hoặc bỏ qua nếu đã hoàn tiền.</p>
+      <div className="adm-table-wrap">
+        <table className="table adm-table">
+          <thead>
+            <tr>
+              <th>Thời gian</th>
+              <th className="num">Số tiền</th>
+              <th>Nội dung chuyển khoản</th>
+              <th>Lý do</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {data.transactions.map((t) => (
+              <tr key={t.id}>
+                <td>{t.transactionDate || dt(t.receivedAt)}</td>
+                <td className="num">{formatVnd(t.amountVnd)}</td>
+                <td>
+                  <div className="adm-user">
+                    <span>{t.content || "—"}</span>
+                    <span>
+                      {t.gateway}{t.referenceCode ? `, mã ${t.referenceCode}` : ""}
+                    </span>
+                  </div>
+                </td>
+                <td>
+                  <div className="adm-user">
+                    <span>{TX_STATUS[t.status] || t.status}</span>
+                    {t.note && <span>{t.note}</span>}
+                  </div>
+                </td>
+                <td>
+                  <button className="btn btn-ghost btn-sm" onClick={() => start(t)}>
+                    Xử lý
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {open && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Xử lý giao dịch" onMouseDown={(e) => e.target === e.currentTarget && setOpen(null)}>
+          <div className="card card-pad modal" style={{ width: "min(520px, 100%)" }}>
+            <h3 className="h3">Xử lý giao dịch {formatVnd(open.amountVnd)}</h3>
+            <p className="tiny" style={{ margin: "6px 0 14px" }}>
+              Nội dung: {open.content || "—"}
+            </p>
+            <div className="adm-form-grid">
+              <label className="span2">
+                Gán cho khách (email)
+                <input className="input" type="email" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} placeholder="khach@congty.vn" />
+              </label>
+              <label>
+                Gói
+                <select className="input" value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}>
+                  {PLANS.filter((p) => p.id !== "free").map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Số tháng
+                <input className="input" type="number" min={1} max={60} value={f.months} onChange={(e) => setF({ ...f, months: Math.max(1, Math.min(60, Number(e.target.value) || 1)), planPeriod: Number(e.target.value) >= 12 ? "yearly" : "monthly" })} />
+              </label>
+              <label className="span2">
+                Ghi chú
+                <input className="input" value={f.note} maxLength={300} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="VD: khách gọi xác nhận, đã hoàn tiền…" />
+              </label>
+            </div>
+            <div className="adm-actions-row">
+              <button className="btn btn-ghost" disabled={busy} onClick={() => void resolve("ignore")}>
+                Bỏ qua
+              </button>
+              <button className="btn btn-primary" disabled={busy || !f.user} onClick={() => void resolve("assign")}>
+                Gán và gia hạn gói
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 

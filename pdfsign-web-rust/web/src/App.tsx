@@ -198,7 +198,7 @@ export default function App() {
           path="/settings"
           element={authGate(user ? (
               <Guard user={user} onLogout={logout}>
-                <SettingsPage user={user} />
+                <SettingsPage user={user} onUser={setUser} />
               </Guard>
             ) : (
               <Navigate to="/login" replace />
