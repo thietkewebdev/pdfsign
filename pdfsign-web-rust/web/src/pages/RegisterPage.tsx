@@ -33,7 +33,7 @@ export default function RegisterPage({ onAuth }: { onAuth: (u: User) => void }) 
   return (
     <AuthShell>
       <h1 className="a-title">Tạo tài khoản PDFSign</h1>
-      <p className="a-sub">5 lượt ký thử miễn phí. Không cần thẻ thanh toán.</p>
+      <p className="a-sub">Miễn phí 5 file mỗi tháng. Không cần thẻ thanh toán.</p>
       {cfg?.google && (
         <>
           <GoogleButton next={next} label="Đăng ký bằng Google" />
