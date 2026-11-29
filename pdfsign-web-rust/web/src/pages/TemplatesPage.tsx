@@ -72,20 +72,26 @@ export default function TemplatesPage() {
     setName(t.name);
   }
 
-  async function save(extra: { isDefault?: boolean } = {}) {
+  async function save(extra: { isDefault?: boolean } = {}, quiet = false) {
     if (!draft) return;
     setSaving(true);
     setError("");
     try {
       const t = await saveTemplate(selected === "new" ? null : selected, { name, config: draft, ...extra });
       await reload(t.id);
-      toast.push("Đã lưu mẫu chữ ký", "ok");
+      if (!quiet) toast.push("Đã lưu mẫu chữ ký", "ok");
       return t;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi");
     } finally {
       setSaving(false);
     }
+  }
+
+  /** Images need a saved template: a new one is created silently on the first image. */
+  async function ensureSaved(): Promise<SavedTemplate | null> {
+    if (current && selected !== "new") return current;
+    return (await save({}, true)) || null;
   }
 
   async function remove() {
@@ -284,7 +290,8 @@ export default function TemplatesPage() {
                 label="Con dấu"
                 template={current}
                 disabled={draft.layout === "textOnly"}
-                onChange={() => reload(current?.id)}
+                ensureSaved={ensureSaved}
+                onChange={(id) => reload(id)}
               />
               <ImageSlot
                 slot="signature"
@@ -292,11 +299,11 @@ export default function TemplatesPage() {
                 template={current}
                 disabled={draft.layout === "textOnly"}
                 allowDraw
-                onChange={() => reload(current?.id)}
+                ensureSaved={ensureSaved}
+                onChange={(id) => reload(id)}
               />
             </div>
             {draft.layout === "textOnly" && <p className="tiny">Bố cục "Chỉ chữ" không hiện ảnh. Chọn bố cục khác để dùng dấu / chữ ký tay.</p>}
-            {selected === "new" && <p className="tiny">Lưu mẫu trước, sau đó thêm ảnh con dấu và chữ ký tay.</p>}
 
             <div className="toolbar tpl-actions">
               <button className="btn btn-primary" disabled={saving || !dirty} onClick={() => void save()}>
@@ -406,6 +413,7 @@ function ImageSlot({
   template,
   disabled,
   allowDraw,
+  ensureSaved,
   onChange,
 }: {
   slot: Slot;
@@ -413,7 +421,8 @@ function ImageSlot({
   template: SavedTemplate | null;
   disabled?: boolean;
   allowDraw?: boolean;
-  onChange: () => void;
+  ensureSaved: () => Promise<SavedTemplate | null>;
+  onChange: (templateId: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [drawing, setDrawing] = useState(false);
@@ -423,12 +432,13 @@ function ImageSlot({
   const has = template && (slot === "seal" ? template.hasSeal : template.hasSignature);
 
   async function upload(blob: Blob, clean: boolean) {
-    if (!template) return;
     setBusy(true);
     try {
       const png = clean ? await prepareStampImage(blob, removeWhite) : blob;
-      await uploadTemplateImage(template.id, slot, png);
-      onChange();
+      const t = await ensureSaved();
+      if (!t) return;
+      await uploadTemplateImage(t.id, slot, png);
+      onChange(t.id);
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "Lỗi tải ảnh", "err");
     } finally {
@@ -439,7 +449,7 @@ function ImageSlot({
   return (
     <div className="field">
       <label>{label}</label>
-      <div className={`img-slot ${disabled || !template ? "is-disabled" : ""}`}>
+      <div className={`img-slot ${disabled ? "is-disabled" : ""}`}>
         {has && template ? (
           <img src={imageUrl(template, slot)} alt={label} />
         ) : (
@@ -447,11 +457,11 @@ function ImageSlot({
         )}
       </div>
       <div className="toolbar" style={{ marginBottom: 0, marginTop: 8 }}>
-        <button type="button" className="btn btn-ghost btn-sm" disabled={!template || busy || disabled} onClick={() => fileRef.current?.click()}>
-          {has ? "Đổi ảnh" : "Tải ảnh"}
+        <button type="button" className="btn btn-ghost btn-sm" disabled={busy || disabled} onClick={() => fileRef.current?.click()}>
+          {busy ? "Đang tải…" : has ? "Đổi ảnh" : "Tải ảnh"}
         </button>
         {allowDraw && (
-          <button type="button" className="btn btn-ghost btn-sm" disabled={!template || busy || disabled} onClick={() => setDrawing(true)}>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy || disabled} onClick={() => setDrawing(true)}>
             Vẽ
           </button>
         )}
@@ -462,7 +472,7 @@ function ImageSlot({
             disabled={busy}
             onClick={async () => {
               await deleteTemplateImage(template.id, slot);
-              onChange();
+              onChange(template.id);
             }}
           >
             Bỏ

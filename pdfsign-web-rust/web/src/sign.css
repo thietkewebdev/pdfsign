@@ -191,10 +191,10 @@
 .color-row input[type="color"] { width: 32px !important; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
 .font-size-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 38px; }
 .img-slot {
-  height: 96px; border: 1px dashed var(--line-strong); border-radius: 8px; display: grid; place-items: center; padding: 8px;
+  height: 96px; overflow: hidden; grid-template: minmax(0, 1fr) / minmax(0, 1fr); border: 1px dashed var(--line-strong); border-radius: 8px; display: grid; place-items: center; padding: 8px;
   background: repeating-conic-gradient(#f8fafc 0% 25%, #fff 0% 50%) 50% / 16px 16px;
 }
-.img-slot img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.img-slot img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .img-slot.is-disabled { opacity: 0.55; }
 .tpl-actions { margin-top: 8px; margin-bottom: 0; padding-top: 16px; border-top: 1px solid var(--line); }
 .stamp-preview-empty { display: grid; place-items: center; font-size: 12px; color: var(--muted); background: var(--color-paper); }
