@@ -90,6 +90,7 @@ const ACTIONS: Record<string, string> = {
   "payment.create": "Ghi nhận thanh toán",
   "plan.expired": "Gói hết hạn, về Miễn phí",
   "mail.test": "Gửi mail thử",
+  "document.view": "Mở tài liệu của khách",
 };
 
 function priceFor(planId: string, period: string, months: number) {
@@ -713,6 +714,7 @@ function DocumentsTab() {
   const [status, setStatus] = useState("live");
   const [page, setPage] = useState(1);
   const [del, setDel] = useState<ADoc | null>(null);
+  const [view, setView] = useState<ADoc | null>(null);
   const { data, error, reload } = useList<Paged<"documents", ADoc>>("/admin/documents", { q: query, status, page });
   return (
     <div className="adm-stack">
@@ -767,7 +769,13 @@ function DocumentsTab() {
                   <tr key={x.id} className={gone ? "is-off" : ""}>
                     <td>
                       <div className="adm-user">
-                        <strong title={x.title || ""}>{x.title || x.publicId}</strong>
+                        {gone ? (
+                          <strong title={x.title || ""}>{x.title || x.publicId}</strong>
+                        ) : (
+                          <button type="button" className="adm-link" title={x.title || ""} onClick={() => setView(x)}>
+                            {x.title || x.publicId}
+                          </button>
+                        )}
                         <span>{x.publicId}</span>
                       </div>
                     </td>
@@ -780,9 +788,14 @@ function DocumentsTab() {
                     <td>{gone ? (x.status === "PURGED" ? "Đã xóa" : "Đã hết hạn") : dt(x.expiresAt)}</td>
                     <td>
                       {!gone && (
-                        <button className="btn btn-danger-ghost btn-sm" onClick={() => setDel(x)}>
-                          Xóa
-                        </button>
+                        <div className="adm-row-actions">
+                          <button className="btn btn-ghost btn-sm" onClick={() => setView(x)}>
+                            Xem
+                          </button>
+                          <button className="btn btn-danger-ghost btn-sm" onClick={() => setDel(x)}>
+                            Xóa
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -793,6 +806,7 @@ function DocumentsTab() {
         </table>
       </div>
       {data && <Pager page={data.page} total={data.total} size={data.pageSize} onPage={setPage} />}
+      {view && <DocPanel doc={view} onClose={() => setView(null)} />}
       {del && (
         <Confirm
           title="Xóa tài liệu này?"
@@ -815,6 +829,79 @@ function DocumentsTab() {
           }
         />
       )}
+    </div>
+  );
+}
+
+type DocVersions = {
+  publicId: string;
+  title?: string | null;
+  ownerEmail?: string | null;
+  gone: boolean;
+  versions: { version: number; sizeBytes: number; createdAt: string; signed: boolean; signer?: string | null; signedAt?: string | null }[];
+};
+
+function DocPanel({ doc, onClose }: { doc: ADoc; onClose: () => void }) {
+  const { data, error } = useList<DocVersions>(`/admin/documents/${encodeURIComponent(doc.publicId)}/versions`, {});
+  const [sel, setSel] = useState<number | null>(null);
+  const latest = data?.versions.at(-1)?.version ?? null;
+  const current = sel ?? latest;
+  const fileUrl = (v: number, download = false) => `/api/v1/admin/documents/${encodeURIComponent(doc.publicId)}/file?v=${v}${download ? "&download=1" : ""}`;
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  return (
+    <div className="adm-drawer-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <aside className="adm-drawer adm-drawer-wide" role="dialog" aria-modal="true" aria-label={`Tài liệu ${doc.title || doc.publicId}`}>
+        <div className="adm-drawer-head">
+          <div>
+            <h2 className="h3">{doc.title || doc.publicId}</h2>
+            <p className="tiny">
+              {doc.ownerEmail || "Khách chưa đăng ký"}, tải lên {dt(doc.createdAt)}, tự xóa {dt(doc.expiresAt)}
+            </p>
+          </div>
+          <button className="icon-btn dark" onClick={onClose} aria-label="Đóng">
+            ×
+          </button>
+        </div>
+        <p className="adm-privacy">
+          <Icon name="shield" size={14} /> Tài liệu của khách. Mỗi lần mở hoặc tải về được ghi vào nhật ký quản trị.
+        </p>
+        {error && <div className="error">{error}</div>}
+        {!data ? (
+          <div className="skeleton" style={{ height: 200 }} />
+        ) : (
+          <>
+            <ul className="adm-versions">
+              {data.versions.map((v) => (
+                <li key={v.version} className={current === v.version ? "on" : ""}>
+                  <button type="button" className="adm-ver-main" onClick={() => setSel(v.version)}>
+                    <span className={`adm-ver-ico ${v.signed ? "signed" : ""}`}>
+                      <Icon name={v.signed ? "check" : "file"} size={15} />
+                    </span>
+                    <span className="adm-ver-text">
+                      <strong>{v.version === 1 ? "Bản gốc tải lên" : `Bản đã ký${data.versions.length > 2 ? ` lần ${v.version - 1}` : ""}`}</strong>
+                      <span>
+                        {v.signer ? `${v.signer}, ` : ""}
+                        {dt(v.signedAt || v.createdAt)}, {bytes(v.sizeBytes)}
+                      </span>
+                    </span>
+                  </button>
+                  <a className="btn btn-ghost btn-sm" href={fileUrl(v.version)} target="_blank" rel="noreferrer">
+                    Mở tab mới
+                  </a>
+                  <a className="btn btn-ghost btn-sm" href={fileUrl(v.version, true)}>
+                    <Icon name="download" size={14} /> Tải về
+                  </a>
+                </li>
+              ))}
+            </ul>
+            {current != null && !data.gone && <iframe key={current} className="adm-pdf" title={`Xem trước phiên bản ${current}`} src={fileUrl(current)} />}
+          </>
+        )}
+      </aside>
     </div>
   );
 }
@@ -993,6 +1080,8 @@ function describe(a: AAudit) {
       return `${x.from === "ADMIN" ? "Quản trị" : "Người dùng"} → ${x.to === "ADMIN" ? "Quản trị" : "Người dùng"}`;
     case "user.disable":
       return x.reason ? `Lý do: ${x.reason}` : "";
+    case "document.view":
+      return `Phiên bản ${x.version}${x.download ? ", tải về" : ""}`;
     case "payment.create":
       return `${formatVnd(Number(x.amountVnd || 0))}, ${planName(String(x.plan ?? ""))} ${x.months} tháng, hết hạn ${d(String(x.expiresAt ?? ""))}`;
     default:

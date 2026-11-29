@@ -149,32 +149,37 @@ export function PrivacyPage() {
             <strong>Không gửi mã PIN:</strong> mã PIN USB Token chỉ nhập trong app trên máy bạn, không gửi lên máy chủ.
           </li>
         </ul>
-        <h2>4. Chia sẻ thông tin</h2>
+        <h2>4. Truy cập của quản trị viên</h2>
+        <p>
+          Quản trị viên PDFSign có thể mở tài liệu bạn tải lên khi cần hỗ trợ bạn, xử lý sự cố hoặc xử lý vi phạm Điều khoản dịch vụ. Mỗi lần
+          mở hoặc tải về đều được ghi vào nhật ký kèm thời điểm và người thực hiện. Tài liệu vẫn tự xóa sau 2 ngày như mọi tài liệu khác.
+        </p>
+        <h2>5. Chia sẻ thông tin</h2>
         <p>
           Chúng tôi <strong>không bán, cho thuê hoặc chia sẻ</strong> thông tin cá nhân của bạn cho bên thứ ba, ngoại trừ khi được bạn đồng ý
           hoặc yêu cầu, hoặc khi cần thiết để tuân thủ pháp luật theo yêu cầu của cơ quan có thẩm quyền.
         </p>
-        <h2>5. Liên kết chia sẻ tài liệu</h2>
+        <h2>6. Liên kết chia sẻ tài liệu</h2>
         <p>
           Ai có liên kết tài liệu đều có thể xem và tải tài liệu cho tới khi tài liệu hết hạn lưu trữ. Bạn chịu trách nhiệm quản lý việc chia
           sẻ liên kết của mình.
         </p>
-        <h2>6. Cookie</h2>
+        <h2>7. Cookie</h2>
         <p>Chúng tôi dùng cookie phiên để duy trì đăng nhập. Bạn có thể tắt cookie trong cài đặt trình duyệt, khi đó sẽ không đăng nhập được.</p>
-        <h2>7. Quyền của bạn</h2>
+        <h2>8. Quyền của bạn</h2>
         <ul>
           <li>Yêu cầu xem, chỉnh sửa hoặc xóa thông tin cá nhân.</li>
           <li>Yêu cầu xóa tài liệu đã tải lên trước thời hạn.</li>
           <li>Ngừng sử dụng Dịch vụ và yêu cầu xóa tài khoản.</li>
         </ul>
-        <h2>8. Lưu trữ và xóa dữ liệu</h2>
+        <h2>9. Lưu trữ và xóa dữ liệu</h2>
         <p>
           Tài liệu tự xóa sau 2 ngày. Khi bạn yêu cầu xóa tài khoản, dữ liệu tài khoản và mẫu chữ ký được xóa trong vòng 30 ngày, trừ thông tin
           hóa đơn phải lưu theo quy định pháp luật.
         </p>
-        <h2>9. Thay đổi chính sách</h2>
+        <h2>10. Thay đổi chính sách</h2>
         <p>Chúng tôi có thể cập nhật Chính sách bảo mật. Thay đổi quan trọng sẽ được thông báo trên trang web; ngày cập nhật ghi ở đầu trang.</p>
-        <h2>10. Liên hệ</h2>
+        <h2>11. Liên hệ</h2>
         <Contact role="Đơn vị xử lý dữ liệu" />
       </div>
     </>

@@ -68,6 +68,8 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/users/{user_id}/reset-password", post(admin::reset_password))
         .route("/admin/documents", get(admin::list_documents))
         .route("/admin/documents/{public_id}", delete(admin::delete_document))
+        .route("/admin/documents/{public_id}/versions", get(admin::document_versions))
+        .route("/admin/documents/{public_id}/file", get(admin::document_file))
         .route("/admin/payments", get(admin::list_payments).post(admin::create_payment))
         .route("/admin/audit", get(admin::list_audit))
         .route("/admin/mail/test", post(admin::test_mail))

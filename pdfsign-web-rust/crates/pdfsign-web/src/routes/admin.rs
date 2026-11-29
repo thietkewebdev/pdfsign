@@ -645,6 +645,114 @@ pub async fn delete_document(
     Ok(Json(json!({ "publicId": public_id, "ok": true })))
 }
 
+/// GET /admin/documents/{public_id}/versions — the original and every signed version.
+pub async fn document_versions(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(public_id): Path<String>,
+) -> AppResult<Json<Value>> {
+    require_admin(&state, &jar, &headers).await?;
+    let doc: Option<(String, Option<String>, String, Option<DateTime<Utc>>, Option<String>)> = sqlx::query_as(
+        r#"SELECT d.id, d.title, d.status, d.purged_at, u.email FROM documents d
+           LEFT JOIN users u ON u.id = d.user_id WHERE d.public_id = $1"#,
+    )
+    .bind(&public_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((doc_id, title, status, purged, owner)) = doc else {
+        return Err(AppError::not_found("Không tìm thấy tài liệu"));
+    };
+    type VerRow = (i32, i32, DateTime<Utc>, Option<String>, Option<DateTime<Utc>>);
+    let rows: Vec<VerRow> = sqlx::query_as(
+        r#"SELECT v.version, v.size_bytes, v.created_at,
+                  (SELECT j.cert_meta_json FROM signing_jobs j WHERE j.output_version_id = v.id LIMIT 1),
+                  (SELECT j.completed_at FROM signing_jobs j WHERE j.output_version_id = v.id LIMIT 1)
+           FROM document_versions v WHERE v.document_id = $1 ORDER BY v.version"#,
+    )
+    .bind(&doc_id)
+    .fetch_all(&state.db)
+    .await?;
+    let gone = purged.is_some() || status != "ACTIVE";
+    let versions: Vec<Value> = rows
+        .into_iter()
+        .map(|(v, size, at, meta, signed_at)| {
+            let signer = meta
+                .and_then(|m| serde_json::from_str::<Value>(&m).ok())
+                .and_then(|m| {
+                    ["subjectCN", "cn", "commonName", "signer"]
+                        .iter()
+                        .find_map(|k| m.get(*k).and_then(|x| x.as_str()).map(str::to_string))
+                });
+            json!({ "version": v, "sizeBytes": size, "createdAt": at.to_rfc3339(), "signed": v > 1 || signed_at.is_some(), "signer": signer, "signedAt": ts(signed_at) })
+        })
+        .collect();
+    Ok(Json(json!({ "publicId": public_id, "title": title, "ownerEmail": owner, "gone": gone, "versions": versions })))
+}
+
+#[derive(Deserialize)]
+pub struct FileQuery {
+    pub v: Option<i32>,
+    pub download: Option<u8>,
+}
+
+/// GET /admin/documents/{public_id}/file?v=2[&download=1] — open a member's file.
+/// Every open is written to the admin audit log.
+pub async fn document_file(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(public_id): Path<String>,
+    Query(q): Query<FileQuery>,
+) -> AppResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    let actor = require_admin(&state, &jar, &headers).await?;
+    let doc: Option<(String, Option<String>, String, Option<DateTime<Utc>>)> =
+        sqlx::query_as("SELECT id, title, status, purged_at FROM documents WHERE public_id = $1")
+            .bind(&public_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some((doc_id, title, status, purged)) = doc else {
+        return Err(AppError::not_found("Không tìm thấy tài liệu"));
+    };
+    if purged.is_some() || status != "ACTIVE" {
+        return Err(AppError::coded(StatusCode::GONE, "DOCUMENT_EXPIRED", "File đã bị xóa khỏi máy chủ"));
+    }
+    let row: Option<(i32, String)> = sqlx::query_as(
+        r#"SELECT version, storage_key FROM document_versions WHERE document_id = $1
+           AND ($2::INT IS NULL OR version = $2) ORDER BY version DESC LIMIT 1"#,
+    )
+    .bind(&doc_id)
+    .bind(q.v)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((version, key)) = row else {
+        return Err(AppError::not_found("Không có phiên bản này"));
+    };
+    let bytes = state.storage.read(&key).await?;
+    let label = title.clone().unwrap_or_else(|| public_id.clone());
+    audit(&state, &actor, "document.view", "document", &public_id, &label, json!({ "version": version, "download": q.download == Some(1) })).await;
+    // ASCII fallback name + RFC 5987 UTF-8 name for Vietnamese titles.
+    let base = label.trim_end_matches(".pdf").trim_end_matches(".PDF");
+    let utf8_name = format!("{base}{}.pdf", if version > 1 { format!("-v{version}") } else { String::new() });
+    let ascii: String = utf8_name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
+    let encoded = url::form_urlencoded::byte_serialize(utf8_name.as_bytes()).collect::<String>().replace('+', "%20");
+    let disposition = format!(
+        "{}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}",
+        if q.download == Some(1) { "attachment" } else { "inline" }
+    );
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "application/pdf".to_string()),
+            (axum::http::header::CONTENT_DISPOSITION, disposition),
+            (axum::http::header::CACHE_CONTROL, "private, no-store".to_string()),
+            (axum::http::HeaderName::from_static("x-content-type-options"), "nosniff".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
 // ---------- Payments ----------
 
 pub async fn list_payments(

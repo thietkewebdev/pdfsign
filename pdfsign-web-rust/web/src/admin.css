@@ -103,3 +103,19 @@
 .adm-dot.on { background: #10b981; box-shadow: 0 0 0 3px #d1fae5; }
 .adm-int-test { display: flex; gap: 6px; margin-top: 4px; }
 .adm-int-test .input { flex: 1; min-width: 0; font-size: 12.5px; }
+.adm-row-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.adm-link { border: none; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.adm-link:hover { color: var(--brand); text-decoration: underline; }
+.adm-drawer.adm-drawer-wide { width: min(760px, 100%); }
+.adm-privacy { display: flex; align-items: center; gap: 8px; margin: -6px 0 0; padding: 8px 12px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--line); font-size: 12.5px; color: #475569; }
+.adm-versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.adm-versions li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; }
+.adm-versions li.on { border-color: var(--brand); box-shadow: 0 0 0 2px #ffe4e6; }
+.adm-ver-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; border: none; background: none; padding: 0; cursor: pointer; text-align: left; font: inherit; }
+.adm-ver-ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex-shrink: 0; background: #f1f5f9; color: #64748b; }
+.adm-ver-ico.signed { background: #ecfdf5; color: #059669; }
+.adm-ver-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.adm-ver-text strong { font-size: 13.5px; }
+.adm-ver-text span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-pdf { width: 100%; flex: 1; min-height: 520px; border: 1px solid var(--line); border-radius: 12px; background: #f1f5f9; }
+@media (max-width: 560px) { .adm-versions li { flex-wrap: wrap; } .adm-ver-main { flex-basis: 100%; } }
