@@ -72,7 +72,7 @@ export const HOME = {
   },
   nav: [
     { href: "/sign-pdf", label: "Ký PDF online" },
-    { href: "/#van-ban-ky", label: "Ký hợp đồng" },
+    { href: "/ky-hop-dong-online", label: "Ký hợp đồng" },
     { href: "/#why-pdfsign", label: "Tính năng" },
     { href: "/#pricing", label: "Bảng giá" },
     { href: "/blog", label: "Hướng dẫn" },
@@ -244,7 +244,7 @@ export const HOME = {
     product: [
       { href: "/#upload", label: "Ký số PDF bằng USB Token" },
       { href: "/sign-pdf", label: "Ký PDF online (miễn phí)" },
-      { href: "/#van-ban-ky", label: "Gửi hợp đồng cho đối tác ký" },
+      { href: "/ky-hop-dong-online", label: "Ký hợp đồng online" },
       { href: "/verify", label: "Xác minh chữ ký" },
       { href: "/#pricing", label: "Bảng giá" },
     ],

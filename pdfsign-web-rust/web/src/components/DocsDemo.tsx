@@ -36,7 +36,8 @@ const EXTRAS = [
 
 const STEP_MS = 4600;
 
-export default function DocsDemo({ loggedIn }: { loggedIn: boolean }) {
+export default function DocsDemo({ loggedIn, variant = "home" }: { loggedIn: boolean; variant?: "home" | "page" }) {
+  const home = variant === "home";
   const [step, setStep] = useState(0);
   const [visible, setVisible] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -63,8 +64,9 @@ export default function DocsDemo({ loggedIn }: { loggedIn: boolean }) {
   const start = loggedIn ? "/van-ban-ky/moi" : `/register?next=${encodeURIComponent("/van-ban-ky/moi")}`;
 
   return (
-    <section className="lp-section lp-docs" id="van-ban-ky" ref={root}>
+    <section className={`lp-section lp-docs ${home ? "" : "is-page"}`} id={home ? "van-ban-ky" : "demo"} ref={root}>
       <div className="home-wrap">
+        {home && (
         <div className="lp-docs-head">
           <p className="lp-docs-new">Văn bản ký</p>
           <h2 className="lp-h2">Gửi hợp đồng cho đối tác ký, không cần gặp mặt</h2>
@@ -73,6 +75,7 @@ export default function DocsDemo({ loggedIn }: { loggedIn: boolean }) {
             điện tử bằng mã OTP.
           </p>
         </div>
+        )}
 
         <div className="dd" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
           <ol className="dd-steps">
@@ -99,6 +102,8 @@ export default function DocsDemo({ loggedIn }: { loggedIn: boolean }) {
           </div>
         </div>
 
+        {home && (
+          <>
         <ul className="dd-extras">
           {EXTRAS.map((e) => (
             <li key={e.text}>
@@ -110,8 +115,12 @@ export default function DocsDemo({ loggedIn }: { loggedIn: boolean }) {
           <Link className="btn btn-primary btn-lg" to={start}>
             <Icon name="send" size={18} /> Gửi văn bản ký miễn phí
           </Link>
-          <span>Gói Miễn phí gửi 1 văn bản mỗi tháng. Gói Pro gửi theo số file của gói và lưu lâu dài.</span>
+          <Link className="btn btn-ghost btn-lg" to="/ky-hop-dong-online">
+            Tìm hiểu thêm
+          </Link>
         </div>
+          </>
+        )}
       </div>
     </section>
   );

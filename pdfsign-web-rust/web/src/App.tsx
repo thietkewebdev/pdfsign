@@ -14,6 +14,7 @@ import BlogIndexPage from "./pages/public/BlogIndexPage";
 import BlogPostPage from "./pages/public/BlogPostPage";
 import SignerPage from "./pages/public/SignerPage";
 import OfflinePage from "./pages/public/OfflinePage";
+import DocsServicePage from "./pages/public/DocsServicePage";
 import { PrivacyPage, TermsPage } from "./pages/public/LegalPages";
 import SignPdfPage from "./pages/public/SignPdfPage";
 import NotFoundPage from "./pages/public/NotFoundPage";
@@ -253,6 +254,7 @@ export default function App() {
         <Route path="/blog/:slug" element={<Pub user={user}><BlogPostPage /></Pub>} />
         <Route path="/signer" element={<Pub user={user}><SignerPage /></Pub>} />
         <Route path="/offline" element={<Pub user={user}><OfflinePage /></Pub>} />
+        <Route path="/ky-hop-dong-online" element={<Pub user={user}><DocsServicePage user={user} /></Pub>} />
         <Route path="/terms" element={<Pub user={user}><TermsPage /></Pub>} />
         <Route path="/privacy" element={<Pub user={user}><PrivacyPage /></Pub>} />
         <Route path="*" element={<Pub user={user}><NotFoundPage /></Pub>} />

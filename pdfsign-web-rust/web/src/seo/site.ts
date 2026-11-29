@@ -7,6 +7,7 @@
  * changes from "PDFSignPro Cloud" to "PDFSign".
  */
 import { BLOG_POSTS } from "../content/blog";
+import { DOCS_FAQ } from "../content/docsService";
 import { FAQ_ITEMS } from "../content/faq";
 import { HOME, HOME_FACTS, WINDOWS_APP_VERSION } from "../homeContent";
 
@@ -189,6 +190,17 @@ export const PAGES: PageMeta[] = [
     index: true,
     sitemap: { priority: 0.8, changefreq: "monthly", lastmod: TODAY },
     jsonLd: [SOFTWARE_LD, breadcrumb([{ name: "Trang chủ", path: "/" }, { name: "Tải phần mềm ký online", path: "/signer" }])],
+  },
+  {
+    path: "/ky-hop-dong-online",
+    title: "Ký hợp đồng online, gửi đối tác ký bằng chữ ký số | PDFSign",
+    description:
+      "Gửi hợp đồng, phụ lục, biên bản nghiệm thu cho đối tác ký online. Ký số USB Token hoặc ký điện tử OTP, tự đánh số, mã QR xác minh, nhắc hết hạn. Miễn phí 1 văn bản mỗi tháng.",
+    ogTitle: "Gửi hợp đồng, biên bản cho đối tác ký online",
+    keywords: ["ký hợp đồng online", "gửi hợp đồng ký online", "ký số hợp đồng", "ký biên bản nghiệm thu online", "chữ ký số hợp đồng", "ký hợp đồng từ xa"],
+    index: true,
+    sitemap: { priority: 0.9, changefreq: "monthly", lastmod: TODAY },
+    jsonLd: [faqLd(DOCS_FAQ), breadcrumb([{ name: "Trang chủ", path: "/" }, { name: "Ký hợp đồng online", path: "/ky-hop-dong-online" }])],
   },
   {
     path: "/offline",
