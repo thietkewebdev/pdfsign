@@ -28,6 +28,14 @@ env:
   STORAGE_DIR: /tmp/pdfsign-web-storage
   DOWNLOADS_DIR: /tmp/pdfsign-web-downloads
   ADMIN_EMAILS: ci-admin@pdfsign.local
+  # Local mocks started by scripts/test-auth-mail.sh
+  DIGIMAIL_API_URL: http://127.0.0.1:9911
+  DIGIMAIL_API_KEY: test-digimail-key
+  GOOGLE_CLIENT_ID: test-google-client
+  GOOGLE_CLIENT_SECRET: test-google-secret
+  GOOGLE_AUTH_URL: http://127.0.0.1:9912/auth
+  GOOGLE_TOKEN_URL: http://127.0.0.1:9912/token
+  GOOGLE_USERINFO_URL: http://127.0.0.1:9912/userinfo
 
 jobs:
   linux:
@@ -91,6 +99,8 @@ jobs:
         run: bash pdfsign-web-rust/scripts/test-guest-limit.sh
       - name: System admin
         run: bash pdfsign-web-rust/scripts/test-admin.sh
+      - name: Email (DigiMail) + password reset + Google sign-in
+        run: bash pdfsign-web-rust/scripts/test-auth-mail.sh
       - name: Dump server log on failure
         if: failure()
         run: tail -n 200 /tmp/pdfsign-web.log || true

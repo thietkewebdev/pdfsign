@@ -142,6 +142,7 @@ fn is_app_route(path: &str) -> bool {
         .any(|p| path == *p || path.starts_with(&format!("{p}/")))
         || path.starts_with("/d/")
         || path.starts_with("/jobs/")
+        || path == "/reset-password"
 }
 
 /// Only plain slugs map to files: no dots, no traversal, no odd characters.

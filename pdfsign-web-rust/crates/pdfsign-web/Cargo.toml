@@ -39,4 +39,6 @@ url = "2"
 time = "0.3"
 dotenvy = "0.15"
 jsonwebtoken = "9"
+# Already in the build via pdfsign-core (TSA/LTV); used for DigiMail + Google OAuth.
+ureq = "3"
 

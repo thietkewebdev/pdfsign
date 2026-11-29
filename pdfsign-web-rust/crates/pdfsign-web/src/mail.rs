@@ -1,0 +1,358 @@
+//! Transactional email through DigiMail (`POST {DIGIMAIL_API_URL}/v1/emails`).
+//!
+//! Without `DIGIMAIL_API_KEY` every send is skipped (logged), so the app runs
+//! the same with or without email. Templates are plain, table-free HTML that
+//! renders in Gmail/Outlook, each with a text alternative.
+
+use crate::config::Config;
+use crate::state::AppState;
+use serde_json::{json, Value};
+use std::time::Duration;
+
+pub struct Email {
+    pub to: String,
+    pub subject: String,
+    pub html: String,
+    pub text: String,
+    /// Short label stored with the message in DigiMail (e.g. "password_reset").
+    pub tag: &'static str,
+    /// Same key = DigiMail sends once (safe retries).
+    pub idempotency_key: Option<String>,
+}
+
+/// Send now; returns DigiMail's message id. `Ok(None)` when email is not configured.
+pub async fn send(cfg: &Config, email: Email) -> Result<Option<String>, String> {
+    let Some(key) = cfg.digimail_api_key.clone() else {
+        tracing::info!(to = %mask(&email.to), tag = email.tag, "mail skipped: DIGIMAIL_API_KEY not set");
+        return Ok(None);
+    };
+    let url = format!("{}/v1/emails", cfg.digimail_api_url);
+    let body = json!({
+        "from": cfg.mail_from,
+        "from_name": cfg.mail_from_name,
+        "to": email.to,
+        "reply_to": cfg.mail_reply_to,
+        "subject": email.subject,
+        "html": email.html,
+        "text": email.text,
+        "stream": "transactional",
+        "tags": { "app": "pdfsign", "type": email.tag },
+    })
+    .to_string();
+    let idem = email.idempotency_key.clone();
+    let to = email.to.clone();
+    let tag = email.tag;
+    let res = tokio::task::spawn_blocking(move || -> Result<(u16, String), String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(15)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut req = agent
+            .post(&url)
+            .header("Authorization", &format!("Bearer {key}"))
+            .header("Content-Type", "application/json");
+        if let Some(k) = &idem {
+            req = req.header("Idempotency-Key", k);
+        }
+        let mut resp = req
+            .send(body.as_bytes())
+            .map_err(|e| format!("DigiMail request failed: {e}"))?;
+        let status = resp.status().as_u16();
+        let text = resp
+            .body_mut()
+            .with_config()
+            .limit(64 * 1024)
+            .read_to_string()
+            .unwrap_or_default();
+        Ok((status, text))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let (status, text) = res;
+    if status == 200 || status == 202 {
+        let id = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| v.get("id").and_then(|x| x.as_str()).map(str::to_string));
+        tracing::info!(to = %mask(&to), tag, ?id, "mail queued at DigiMail");
+        Ok(id)
+    } else {
+        let detail: String = text.chars().take(300).collect();
+        tracing::warn!(to = %mask(&to), tag, status, %detail, "DigiMail refused the message");
+        Err(format!("DigiMail trả lỗi {status}: {detail}"))
+    }
+}
+
+/// Fire and forget: the request that triggered the email never waits on it.
+pub fn send_background(state: &AppState, email: Email) {
+    let cfg = state.cfg.clone();
+    tokio::spawn(async move {
+        let _ = send(&cfg, email).await;
+    });
+}
+
+fn mask(email: &str) -> String {
+    match email.split_once('@') {
+        Some((u, d)) => format!("{}***@{d}", u.chars().next().unwrap_or('*')),
+        None => "***".into(),
+    }
+}
+
+pub fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+// ---------- templates ----------
+
+struct Btn<'a> {
+    label: &'a str,
+    url: &'a str,
+}
+
+/// One-column branded layout. `body` is trusted HTML built by the callers below.
+fn layout(
+    cfg: &Config,
+    preheader: &str,
+    heading: &str,
+    body: &str,
+    btn: Option<Btn>,
+    footnote: &str,
+) -> String {
+    let base = cfg.public_url.trim_end_matches('/');
+    let button = btn
+        .map(|b| {
+            format!(
+                r#"<p style="margin:28px 0"><a href="{url}" style="display:inline-block;background:#e11d48;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px">{label}</a></p><p style="margin:0 0 8px;font-size:12px;color:#64748b">Nút không bấm được? Mở đường dẫn này:<br><a href="{url}" style="color:#9f1239;word-break:break-all">{url}</a></p>"#,
+                url = esc(b.url),
+                label = esc(b.label)
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        r#"<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title></head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a">
+<span style="display:none;max-height:0;overflow:hidden;opacity:0">{pre}</span>
+<div style="max-width:560px;margin:0 auto;padding:32px 16px">
+  <div style="margin:0 0 20px"><a href="{base}" style="text-decoration:none;color:#0f172a;font-weight:700;font-size:18px"><span style="display:inline-block;width:28px;height:28px;line-height:28px;text-align:center;border-radius:8px;background:#e11d48;color:#fff;margin-right:8px">&#10003;</span>PDFSign</a></div>
+  <div style="background:#ffffff;border-radius:16px;padding:32px 28px;border:1px solid #e2e8f0">
+    <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3">{title}</h1>
+    <div style="font-size:15px;line-height:1.65;color:#334155">{body}</div>
+    {button}
+  </div>
+  <p style="margin:20px 4px 0;font-size:12px;line-height:1.6;color:#64748b">{foot}<br>PDFSign, ký số PDF online bằng USB Token. <a href="{base}" style="color:#64748b">pdfsign.vn</a>. Hỗ trợ: info@pdfsign.vn, Zalo 0984.056.777.</p>
+</div></body></html>"#,
+        title = esc(heading),
+        pre = esc(preheader),
+        base = esc(base),
+        body = body,
+        button = button,
+        foot = esc(footnote),
+    )
+}
+
+fn hello(name: Option<&str>) -> String {
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => format!("Chào {},", esc(n)),
+        None => "Chào bạn,".into(),
+    }
+}
+
+pub fn welcome(cfg: &Config, to: &str, name: Option<&str>) -> Email {
+    let base = cfg.public_url.trim_end_matches('/');
+    let link = format!("{base}/dashboard");
+    let html = layout(
+        cfg,
+        "Tài khoản PDFSign đã sẵn sàng. Ký file đầu tiên trong một phút.",
+        "Tài khoản PDFSign đã sẵn sàng",
+        &format!(
+            "<p>{}</p><p>Bạn có 5 lượt ký thử miễn phí. Ba bước để ký file đầu tiên:</p><ol style=\"padding-left:20px;margin:0 0 8px\"><li>Tải file PDF lên và kéo ô chữ ký vào chỗ cần ký.</li><li>Cài app PDFSign cho Windows (một lần, khoảng 8 MB).</li><li>Cắm USB Token, nhập PIN. Xong.</li></ol>",
+            hello(name)
+        ),
+        Some(Btn { label: "Ký file đầu tiên", url: &link }),
+        "Bạn nhận email này vì vừa tạo tài khoản PDFSign.",
+    );
+    let text = format!(
+        "{}\n\nTài khoản PDFSign đã sẵn sàng. Bạn có 5 lượt ký thử miễn phí.\n1. Tải PDF lên, kéo ô chữ ký vào chỗ cần ký.\n2. Cài app PDFSign cho Windows.\n3. Cắm USB Token, nhập PIN.\n\nBắt đầu: {link}\n\nHỗ trợ: info@pdfsign.vn, Zalo 0984.056.777",
+        hello(name)
+    );
+    Email {
+        to: to.into(),
+        subject: "Chào mừng bạn đến với PDFSign".into(),
+        html,
+        text,
+        tag: "welcome",
+        idempotency_key: None,
+    }
+}
+
+pub fn password_reset(
+    cfg: &Config,
+    to: &str,
+    name: Option<&str>,
+    link: &str,
+    minutes: i64,
+) -> Email {
+    let html = layout(
+        cfg,
+        "Đường dẫn đặt lại mật khẩu PDFSign, dùng một lần.",
+        "Đặt lại mật khẩu",
+        &format!(
+            "<p>{}</p><p>Có yêu cầu đặt lại mật khẩu cho tài khoản <b>{}</b>. Bấm nút dưới đây để chọn mật khẩu mới. Đường dẫn dùng được một lần, hết hạn sau {} phút.</p>",
+            hello(name),
+            esc(to),
+            minutes
+        ),
+        Some(Btn { label: "Đặt mật khẩu mới", url: link }),
+        "Không phải bạn yêu cầu? Bỏ qua email này, mật khẩu hiện tại vẫn giữ nguyên.",
+    );
+    let text = format!(
+        "{}\n\nĐặt lại mật khẩu cho {to}: {link}\nĐường dẫn dùng một lần, hết hạn sau {minutes} phút.\nKhông phải bạn yêu cầu? Bỏ qua email này.",
+        hello(name)
+    );
+    Email {
+        to: to.into(),
+        subject: "Đặt lại mật khẩu PDFSign".into(),
+        html,
+        text,
+        tag: "password_reset",
+        idempotency_key: None,
+    }
+}
+
+pub fn payment_confirmed(
+    cfg: &Config,
+    to: &str,
+    plan_name: &str,
+    months: u32,
+    amount_vnd: i64,
+    expires: &str,
+    payment_id: &str,
+) -> Email {
+    let base = cfg.public_url.trim_end_matches('/');
+    let link = format!("{base}/settings");
+    let amount = format_vnd(amount_vnd);
+    let html = layout(
+        cfg,
+        &format!("Đã nhận {amount}. Gói {plan_name} dùng tới {expires}."),
+        "Đã nhận thanh toán",
+        &format!(
+            "<p>Cảm ơn bạn. PDFSign đã nhận thanh toán và kích hoạt gói:</p><table style=\"border-collapse:collapse;width:100%;font-size:14px;margin:8px 0\"><tr><td style=\"padding:8px 0;color:#64748b\">Gói</td><td style=\"padding:8px 0;text-align:right;font-weight:600\">{}</td></tr><tr><td style=\"padding:8px 0;color:#64748b;border-top:1px solid #f1f5f9\">Thời hạn thêm</td><td style=\"padding:8px 0;text-align:right;font-weight:600;border-top:1px solid #f1f5f9\">{} tháng</td></tr><tr><td style=\"padding:8px 0;color:#64748b;border-top:1px solid #f1f5f9\">Số tiền</td><td style=\"padding:8px 0;text-align:right;font-weight:600;border-top:1px solid #f1f5f9\">{}</td></tr><tr><td style=\"padding:8px 0;color:#64748b;border-top:1px solid #f1f5f9\">Dùng tới</td><td style=\"padding:8px 0;text-align:right;font-weight:600;border-top:1px solid #f1f5f9\">{}</td></tr></table><p>Cần hóa đơn VAT, trả lời email này kèm thông tin công ty.</p>",
+            esc(plan_name), months, esc(&amount), esc(expires)
+        ),
+        Some(Btn { label: "Xem gói của bạn", url: &link }),
+        "Bạn nhận email này vì có thanh toán cho tài khoản PDFSign của bạn.",
+    );
+    let text = format!(
+        "PDFSign đã nhận thanh toán.\nGói: {plan_name}\nThời hạn thêm: {months} tháng\nSố tiền: {amount}\nDùng tới: {expires}\n\nXem gói: {link}\nCần hóa đơn VAT, trả lời email này kèm thông tin công ty."
+    );
+    Email {
+        to: to.into(),
+        subject: format!("Đã nhận thanh toán gói {plan_name}"),
+        html,
+        text,
+        tag: "payment_confirmed",
+        idempotency_key: Some(format!("pdfsign-payment-{payment_id}")),
+    }
+}
+
+pub fn plan_expiring(
+    cfg: &Config,
+    to: &str,
+    name: Option<&str>,
+    plan_name: &str,
+    expires: &str,
+    key: &str,
+) -> Email {
+    let base = cfg.public_url.trim_end_matches('/');
+    let link = format!("{base}/settings");
+    let html = layout(
+        cfg,
+        &format!("Gói {plan_name} hết hạn ngày {expires}."),
+        &format!("Gói {plan_name} sắp hết hạn"),
+        &format!(
+            "<p>{}</p><p>Gói <b>{}</b> của bạn hết hạn ngày <b>{}</b>. Sau ngày này tài khoản về gói Miễn phí và không ký thêm được file. Gia hạn để không bị gián đoạn: chuyển khoản hoặc nhắn Zalo 0984.056.777.</p>",
+            hello(name),
+            esc(plan_name),
+            esc(expires)
+        ),
+        Some(Btn { label: "Gia hạn gói", url: &link }),
+        "Bạn nhận email này vì gói trả phí PDFSign của bạn sắp hết hạn.",
+    );
+    let text = format!(
+        "{}\n\nGói {plan_name} hết hạn ngày {expires}. Sau đó tài khoản về gói Miễn phí.\nGia hạn: {link} hoặc Zalo 0984.056.777.",
+        hello(name)
+    );
+    Email {
+        to: to.into(),
+        subject: format!("Gói {plan_name} hết hạn ngày {expires}"),
+        html,
+        text,
+        tag: "plan_expiring",
+        idempotency_key: Some(format!("pdfsign-expiring-{key}")),
+    }
+}
+
+pub fn test_message(cfg: &Config, to: &str) -> Email {
+    let html = layout(
+        cfg,
+        "Email thử từ trang quản trị PDFSign.",
+        "Gửi mail đã hoạt động",
+        "<p>Đây là email thử gửi từ trang quản trị PDFSign qua DigiMail. Nhận được email này nghĩa là cấu hình gửi mail đã đúng.</p>",
+        None,
+        "Email thử, không cần trả lời.",
+    );
+    Email {
+        to: to.into(),
+        subject: "Email thử từ PDFSign".into(),
+        html,
+        text: "Đây là email thử gửi từ trang quản trị PDFSign qua DigiMail. Cấu hình gửi mail đã đúng.".into(),
+        tag: "test",
+        idempotency_key: None,
+    }
+}
+
+pub fn format_vnd(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    format!("{}{out}đ", if n < 0 { "-" } else { "" })
+}
+
+/// dd/mm/yyyy in Vietnam time.
+pub fn vn_date(t: chrono::DateTime<chrono::Utc>) -> String {
+    (t + chrono::Duration::hours(7))
+        .format("%d/%m/%Y")
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vnd() {
+        assert_eq!(format_vnd(0), "0đ");
+        assert_eq!(format_vnd(49_000), "49.000đ");
+        assert_eq!(format_vnd(1_990_000), "1.990.000đ");
+    }
+
+    #[test]
+    fn escapes_names() {
+        assert_eq!(hello(Some("<b>x</b>")), "Chào &lt;b&gt;x&lt;/b&gt;,");
+        assert_eq!(hello(Some("  ")), "Chào bạn,");
+    }
+
+    #[test]
+    fn masks() {
+        assert_eq!(mask("lan.nguyen@gmail.com"), "l***@gmail.com");
+    }
+}

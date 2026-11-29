@@ -234,6 +234,13 @@ export const PAGES: PageMeta[] = [
   },
 ];
 
+PAGES.push({
+  path: "/forgot-password",
+  title: "Quên mật khẩu | PDFSign",
+  description: "Đặt lại mật khẩu tài khoản PDFSign qua email.",
+  index: false,
+});
+
 export const NOT_FOUND_META: PageMeta = {
   path: "/404",
   title: "Không tìm thấy trang | PDFSign",

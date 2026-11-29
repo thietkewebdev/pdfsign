@@ -30,6 +30,19 @@ pub struct Config {
     pub site_host: String,
     /// Emails that are always system admins (comma-separated `ADMIN_EMAILS`).
     pub admin_emails: Vec<String>,
+    /// DigiMail (transactional email). No key = email features off.
+    pub digimail_api_url: String,
+    pub digimail_api_key: Option<String>,
+    pub mail_from: String,
+    pub mail_from_name: String,
+    pub mail_reply_to: Option<String>,
+    /// Google sign-in (OAuth 2.0 web client). Both set = "Continue with Google" on.
+    pub google_client_id: Option<String>,
+    pub google_client_secret: Option<String>,
+    /// Overridable for tests only.
+    pub google_auth_url: String,
+    pub google_token_url: String,
+    pub google_userinfo_url: String,
 }
 
 impl Config {
@@ -130,10 +143,43 @@ impl Config {
                 .map(|s| s.trim().to_ascii_lowercase())
                 .filter(|s| s.contains('@'))
                 .collect(),
+            digimail_api_url: env::var("DIGIMAIL_API_URL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "https://api.digimail.vn".into())
+                .trim_end_matches('/')
+                .to_string(),
+            digimail_api_key: non_empty("DIGIMAIL_API_KEY"),
+            mail_from: non_empty("MAIL_FROM").unwrap_or_else(|| "no-reply@pdfsign.vn".into()),
+            mail_from_name: non_empty("MAIL_FROM_NAME").unwrap_or_else(|| "PDFSign".into()),
+            mail_reply_to: non_empty("MAIL_REPLY_TO").or_else(|| Some("info@pdfsign.vn".into())),
+            google_client_id: non_empty("GOOGLE_CLIENT_ID"),
+            google_client_secret: non_empty("GOOGLE_CLIENT_SECRET"),
+            google_auth_url: non_empty("GOOGLE_AUTH_URL")
+                .unwrap_or_else(|| "https://accounts.google.com/o/oauth2/v2/auth".into()),
+            google_token_url: non_empty("GOOGLE_TOKEN_URL")
+                .unwrap_or_else(|| "https://oauth2.googleapis.com/token".into()),
+            google_userinfo_url: non_empty("GOOGLE_USERINFO_URL")
+                .unwrap_or_else(|| "https://openidconnect.googleapis.com/v1/userinfo".into()),
         }
+    }
+
+    pub fn mail_enabled(&self) -> bool {
+        self.digimail_api_key.is_some()
+    }
+
+    pub fn google_enabled(&self) -> bool {
+        self.google_client_id.is_some() && self.google_client_secret.is_some()
     }
 
     pub fn api_base(&self) -> String {
         self.public_url.trim_end_matches('/').to_string()
     }
+}
+
+fn non_empty(key: &str) -> Option<String> {
+    env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }

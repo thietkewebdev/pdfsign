@@ -1,3 +1,4 @@
+pub mod account;
 pub mod admin;
 pub mod auth;
 pub mod billing;
@@ -5,6 +6,7 @@ pub mod documents;
 pub mod guest;
 pub mod health;
 pub mod jobs;
+pub mod oauth;
 pub mod site;
 pub mod storage;
 pub mod templates;
@@ -25,6 +27,11 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
+        .route("/auth/config", get(account::config))
+        .route("/auth/forgot", post(account::forgot))
+        .route("/auth/reset", post(account::reset))
+        .route("/auth/google/start", get(oauth::start))
+        .route("/auth/google/callback", get(oauth::callback))
         .route("/guest/quota", get(guest::quota))
         .route("/billing/plans", get(billing::plans))
         .route("/billing/quota", get(billing::my_quota))
@@ -63,6 +70,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/documents/{public_id}", delete(admin::delete_document))
         .route("/admin/payments", get(admin::list_payments).post(admin::create_payment))
         .route("/admin/audit", get(admin::list_audit))
+        .route("/admin/mail/test", post(admin::test_mail))
         .route("/storage/{*key}", get(storage::get_file));
 
     let assets = state.cfg.web_dist.join("assets");

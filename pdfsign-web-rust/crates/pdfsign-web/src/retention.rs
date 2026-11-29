@@ -90,6 +90,50 @@ pub async fn expire_plans(state: &AppState) -> anyhow::Result<usize> {
     Ok(rows.len())
 }
 
+/// One email per paid period, about 7 days before it ends.
+pub async fn remind_expiring_plans(state: &AppState) -> anyhow::Result<usize> {
+    type Row = (
+        String,
+        String,
+        Option<String>,
+        String,
+        chrono::DateTime<chrono::Utc>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        r#"SELECT id, email, name, plan, plan_expires_at FROM users
+           WHERE plan <> 'free' AND NOT is_disabled AND plan_expires_at IS NOT NULL
+             AND plan_expires_at > NOW() AND plan_expires_at <= NOW() + INTERVAL '7 days'
+             AND plan_reminder_sent_for IS DISTINCT FROM plan_expires_at
+           LIMIT 200"#,
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let mut n = 0;
+    for (id, email, name, plan, expires) in rows {
+        let plan_name = crate::plans::plan_by_id(&plan)
+            .map(|p| p.name)
+            .unwrap_or("trả phí");
+        let key = format!("{id}-{}", expires.timestamp());
+        let msg = crate::mail::plan_expiring(
+            &state.cfg,
+            &email,
+            name.as_deref(),
+            plan_name,
+            &crate::mail::vn_date(expires),
+            &key,
+        );
+        if crate::mail::send(&state.cfg, msg).await.is_ok() {
+            sqlx::query("UPDATE users SET plan_reminder_sent_for = $2 WHERE id = $1")
+                .bind(&id)
+                .bind(expires)
+                .execute(&state.db)
+                .await?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 pub fn spawn_cleanup_loop(state: AppState) {
     tokio::spawn(async move {
         // Run soon after boot, then hourly.
@@ -101,6 +145,13 @@ pub fn spawn_cleanup_loop(state: AppState) {
                 Ok(n) if n > 0 => tracing::info!(purged = n, "retention cleanup done"),
                 Ok(_) => tracing::debug!("retention cleanup: nothing to purge"),
                 Err(e) => tracing::error!(error = %e, "retention cleanup failed"),
+            }
+            if state.cfg.mail_enabled() {
+                match remind_expiring_plans(&state).await {
+                    Ok(n) if n > 0 => tracing::info!(reminded = n, "plan expiry reminders sent"),
+                    Ok(_) => {}
+                    Err(e) => tracing::error!(error = %e, "plan expiry reminders failed"),
+                }
             }
             match expire_plans(&state).await {
                 Ok(n) if n > 0 => tracing::info!(expired = n, "paid plans expired to free"),

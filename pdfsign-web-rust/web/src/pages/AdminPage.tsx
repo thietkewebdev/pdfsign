@@ -15,6 +15,7 @@ type Overview = {
   storageBytes: number;
   revenue: { thisMonth: number; lastMonth: number; total: number; mrrEstimate: number };
   expiringSoon: number;
+  integrations: { mail: boolean; google: boolean; mailFrom: string };
   series: { date: string; uploads: number; signed: number; newUsers: number }[];
 };
 type AUser = {
@@ -88,6 +89,7 @@ const ACTIONS: Record<string, string> = {
   "document.delete": "Xóa tài liệu",
   "payment.create": "Ghi nhận thanh toán",
   "plan.expired": "Gói hết hạn, về Miễn phí",
+  "mail.test": "Gửi mail thử",
 };
 
 function priceFor(planId: string, period: string, months: number) {
@@ -302,8 +304,49 @@ function OverviewTab({ go }: { go: (id: string, extra?: Record<string, string>) 
               <dd>{formatVnd(o.revenue.total)}</dd>
             </div>
           </dl>
+          <Integrations info={o.integrations} />
         </section>
       </div>
+    </div>
+  );
+}
+
+function Integrations({ info }: { info: Overview["integrations"] }) {
+  const toast = useToast();
+  const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function test() {
+    setBusy(true);
+    try {
+      const r = await api<{ to: string }>("/admin/mail/test", { method: "POST", body: JSON.stringify({ to: to || undefined }) });
+      toast.push(`Đã gửi mail thử tới ${r.to}`, "ok");
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "Lỗi", "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="adm-integrations">
+      <h3>Kết nối</h3>
+      <div className="adm-int-row">
+        <span className={`adm-dot ${info.mail ? "on" : ""}`} />
+        <span>Gửi mail (DigiMail)</span>
+        <b>{info.mail ? info.mailFrom : "Chưa cấu hình"}</b>
+      </div>
+      <div className="adm-int-row">
+        <span className={`adm-dot ${info.google ? "on" : ""}`} />
+        <span>Đăng nhập Google</span>
+        <b>{info.google ? "Đang bật" : "Chưa cấu hình"}</b>
+      </div>
+      {info.mail && (
+        <div className="adm-int-test">
+          <input className="input" type="email" placeholder="Email nhận thư thử (mặc định: email của bạn)" value={to} onChange={(e) => setTo(e.target.value)} />
+          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void test()}>
+            {busy ? "Đang gửi…" : "Gửi mail thử"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

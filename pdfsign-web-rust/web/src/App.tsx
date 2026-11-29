@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { api, User } from "./api";
 import { ToastProvider } from "./toast";
@@ -7,6 +7,7 @@ import MarketingShell from "./components/MarketingShell";
 import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
+import { ForgotPasswordPage, ResetPasswordPage } from "./pages/PasswordPages";
 import VerifyPage from "./pages/VerifyPage";
 import FaqPage from "./pages/public/FaqPage";
 import BlogIndexPage from "./pages/public/BlogIndexPage";
@@ -42,6 +43,14 @@ function useDocumentMeta() {
     document.title = m.title;
     document.querySelector('meta[name="description"]')?.setAttribute("content", m.description);
   }, [pathname]);
+}
+
+/** After sign-in, go to `?next=` when it is a same-site path, else the dashboard. */
+function GoNext() {
+  const [sp] = useSearchParams();
+  const n = sp.get("next");
+  const to = n && n.startsWith("/") && !n.startsWith("//") ? n : "/dashboard";
+  return <Navigate to={to} replace />;
 }
 
 /** Public page wrapper: marketing header/footer. */
@@ -101,11 +110,11 @@ export default function App() {
         />
         <Route
           path="/login"
-          element={user ? <Navigate to="/dashboard" replace /> : <LoginPage onAuth={setUser} />}
+          element={user ? <GoNext /> : <LoginPage onAuth={setUser} />}
         />
         <Route
           path="/register"
-          element={user ? <Navigate to="/dashboard" replace /> : <RegisterPage onAuth={setUser} />}
+          element={user ? <GoNext /> : <RegisterPage onAuth={setUser} />}
         />
         <Route
           path="/verify"
@@ -207,6 +216,8 @@ export default function App() {
               <Navigate to="/login" replace />
             ))}
         />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={user ? <GoNext /> : <ResetPasswordPage onAuth={setUser} />} />
         <Route path="/sign-pdf" element={<Pub user={user}><SignPdfPage /></Pub>} />
         <Route path="/faq" element={<Pub user={user}><FaqPage /></Pub>} />
         <Route path="/blog" element={<Pub user={user}><BlogIndexPage /></Pub>} />

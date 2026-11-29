@@ -232,6 +232,7 @@ pub async fn overview(
         "storageBytes": storage_bytes.unwrap_or(0),
         "revenue": { "thisMonth": rev_month.unwrap_or(0), "lastMonth": rev_prev.unwrap_or(0), "total": rev_all.unwrap_or(0), "mrrEstimate": mrr },
         "expiringSoon": expiring,
+        "integrations": { "mail": state.cfg.mail_enabled(), "google": state.cfg.google_enabled(), "mailFrom": state.cfg.mail_from },
         "series": series.into_iter().map(|(d, up, sg, nu)| json!({ "date": d, "uploads": up, "signed": sg, "newUsers": nu })).collect::<Vec<_>>(),
     })))
 }
@@ -796,6 +797,18 @@ pub async fn create_payment(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    crate::mail::send_background(
+        &state,
+        crate::mail::payment_confirmed(
+            &state.cfg,
+            &email,
+            def.name,
+            body.months,
+            body.amount_vnd,
+            &crate::mail::vn_date(new_exp),
+            &pay_id,
+        ),
+    );
     audit(
         &state,
         &actor,
@@ -861,4 +874,48 @@ pub async fn list_audit(
     Ok(Json(
         json!({ "entries": entries, "total": total, "page": page, "pageSize": PAGE }),
     ))
+}
+
+// ---------- Mail ----------
+
+#[derive(Deserialize)]
+pub struct TestMailBody {
+    pub to: Option<String>,
+}
+
+/// POST /admin/mail/test — send a test email (to the admin by default) and
+/// report DigiMail's answer, so a wrong key or unverified domain shows up here.
+pub async fn test_mail(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Json(body): Json<TestMailBody>,
+) -> AppResult<Json<Value>> {
+    let actor = require_admin(&state, &jar, &headers).await?;
+    if !state.cfg.mail_enabled() {
+        return Err(AppError::bad("Chưa cấu hình DIGIMAIL_API_KEY trên máy chủ"));
+    }
+    let to = body
+        .to
+        .map(|t| t.trim().to_lowercase())
+        .filter(|t| t.contains('@'))
+        .unwrap_or_else(|| actor.email.clone());
+    if !to.contains('@') {
+        return Err(AppError::bad("Nhập email nhận thư thử"));
+    }
+    let res = crate::mail::send(&state.cfg, crate::mail::test_message(&state.cfg, &to)).await;
+    audit(
+        &state,
+        &actor,
+        "mail.test",
+        "email",
+        &to,
+        &to,
+        json!({ "ok": res.is_ok() }),
+    )
+    .await;
+    match res {
+        Ok(id) => Ok(Json(json!({ "ok": true, "to": to, "messageId": id }))),
+        Err(e) => Err(AppError::new(StatusCode::BAD_GATEWAY, e)),
+    }
 }

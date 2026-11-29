@@ -64,6 +64,10 @@ pub async fn register(
 
     let jar = create_session(&state, jar, &id).await?;
     attach_guest_docs_to_user(&state, &jar, &id).await?;
+    crate::mail::send_background(
+        &state,
+        crate::mail::welcome(&state.cfg, &email, body.name.as_deref()),
+    );
     Ok((
         jar,
         Json(json!({ "id": id, "email": email, "name": body.name })),

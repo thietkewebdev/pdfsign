@@ -3,6 +3,7 @@ pub mod config;
 pub mod crypto;
 pub mod error;
 pub mod guest;
+pub mod mail;
 pub mod placement;
 pub mod plans;
 pub mod ratelimit;

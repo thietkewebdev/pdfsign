@@ -95,3 +95,11 @@
   .adm-form-grid .span2 { grid-column: auto; }
   .adm-chart { gap: 1px; }
 }
+.adm-integrations { margin-top: 18px; padding-top: 14px; border-top: 1px solid #f1f5f9; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.adm-integrations h3 { margin: 0 0 2px; font-size: 14px; }
+.adm-int-row { display: grid; grid-template-columns: 10px 1fr auto; gap: 8px; align-items: center; }
+.adm-int-row b { font-weight: 600; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+.adm-dot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; }
+.adm-dot.on { background: #10b981; box-shadow: 0 0 0 3px #d1fae5; }
+.adm-int-test { display: flex; gap: 6px; margin-top: 4px; }
+.adm-int-test .input { flex: 1; min-width: 0; font-size: 12.5px; }
