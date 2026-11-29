@@ -136,8 +136,22 @@ if a[0] != 200: admin.call("POST", "/auth/register", {"email": os.environ["ADMIN
 s, d = admin.call("POST", "/admin/mail/test", {"to": email}); ok(s == 200 and d["ok"], "admin test mail")
 ok(len(mails(email, "test")) == 1, "test mail delivered to DigiMail")
 s, d = admin.call("GET", "/admin/overview"); ok(d["integrations"]["mail"] and d["integrations"]["google"], "overview shows mail + google on")
-s, p = admin.call("POST", "/admin/payments", {"user": email, "plan": "business", "planPeriod": "monthly", "months": 1, "amountVnd": 199000})
+s, p = admin.call("POST", "/admin/payments", {"user": email, "plan": "pro", "planPeriod": "monthly", "months": 1, "amountVnd": 100000})
 ok(s == 200, "payment recorded")
-pm = mails(email, "payment_confirmed"); ok(len(pm) == 1 and "199.000đ" in pm[0]["html"] and pm[0]["_idem"] == f"pdfsign-payment-{p['id']}", "payment receipt email (amount, idempotency key)")
+pm = mails(email, "payment_confirmed"); ok(len(pm) == 1 and "100.000đ" in pm[0]["html"] and pm[0]["_idem"] == f"pdfsign-payment-{p['id']}", "payment receipt email (amount, idempotency key)")
+# Pro ends → "files kept until …" email (needs a kept file).
+email2 = f"grace-{uuid.uuid4().hex[:8]}@pdfsign.local"
+v = Client(); s, me = v.call("POST", "/auth/register", {"email": email2, "password": "grace-pass-123"})
+admin.call("POST", "/admin/payments", {"user": email2, "plan": "pro", "planPeriod": "monthly", "months": 1, "amountVnd": 100000})
+b = "----x" + uuid.uuid4().hex
+pdf = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"k.pdf\"\r\nContent-Type: application/pdf\r\n\r\n").encode() + pdf + f"\r\n--{b}--\r\n".encode()
+req = urllib.request.Request(BASE + "/documents", data=body, method="POST", headers={"Content-Type": f"multipart/form-data; boundary={b}", "X-Pdfsign-Fingerprint": "fp-auth-test"})
+ok(v.op.open(req).status == 200, "Pro user keeps a file")
+import datetime
+past = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=1)).isoformat()
+admin.call("POST", f"/admin/users/{me['id']}/plan", {"plan": "pro", "planPeriod": "monthly", "expiresAt": past})
+s, r = admin.call("POST", "/admin/maintenance/run"); ok(s == 200 and r["plansExpired"] >= 1 and r["graceNotices"] >= 1, f"plan expired + grace notice sent ({r})")
+pe = mails(email2, "plan_ended"); ok(len(pe) == 1 and "giữ đến" in pe[0]["subject"], "plan-ended email says until when files are kept")
 print("ALL AUTH + MAIL TESTS PASSED")
 PY

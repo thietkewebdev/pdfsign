@@ -3,7 +3,7 @@ import { Link, NavLink, useNavigate } from "react-router-dom";
 import { BrandLockup } from "./Brand";
 import Icon from "./Icon";
 import { api, uploadPdf, type User } from "../api";
-import { PLANS } from "../plans";
+import { planLabel } from "../plans";
 import { useToast } from "../toast";
 
 type QuotaLite = { plan: string; monthlyFileQuota: number | null; quotaUsed: number; trialFilesUsed: number; trialFilesLimit: number };
@@ -56,7 +56,7 @@ export default function AppShell({
       ? [{ label: "Hệ thống", items: [{ to: "/admin", label: "Quản trị", icon: "users" }] }]
       : []),
   ];
-  const plan = PLANS.find((p) => p.id === (quota?.plan || user.plan)) || PLANS[0];
+  const plan = { name: planLabel(quota?.plan || user.plan) };
   const limit = quota ? (quota.monthlyFileQuota ?? quota.trialFilesLimit) : null;
   const used = quota ? (quota.monthlyFileQuota != null ? quota.quotaUsed : quota.trialFilesUsed) : 0;
   const unlimited = quota && quota.plan !== "free" && quota.monthlyFileQuota == null;
@@ -112,7 +112,7 @@ export default function AppShell({
               ) : limit ? (
                 <>
                   <span className="side-plan-sub">
-                    Đã dùng {used}/{limit} lượt
+                    Đã ký {used}/{limit} file tháng này
                   </span>
                   <span className="side-meter">
                     <i style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} />

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Registered free plan: one-time trial (default 5), then PLAN_QUOTA_REACHED; admin can set plan.
+# Registered free plan: 5 files a month, then PLAN_QUOTA_REACHED; admin can set plan.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP_URL="${APP_URL:-http://127.0.0.1:8080}"
@@ -19,9 +19,9 @@ REG=$(curl -fsS -c "$COOKIE" -b "$COOKIE" -H 'Content-Type: application/json' \
   "$APP_URL/api/v1/auth/register")
 USER_ID=$(echo "$REG" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 
-echo "== burn trial via DB (5) =="
+echo "== use this month's 5 free files via DB =="
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c \
-  "UPDATE users SET trial_files_used = 5 WHERE id = '$USER_ID';"
+  "UPDATE users SET quota_used = 5, quota_period_start = date_trunc('month', NOW()) WHERE id = '$USER_ID';"
 
 echo "== upload blocked =="
 CODE=$(curl -sS -o /tmp/quota-block.json -w "%{http_code}" -c "$COOKIE" -b "$COOKIE" \
@@ -36,11 +36,11 @@ print("PLAN_QUOTA_REACHED ok")
 PY
 [[ "$CODE" == "402" ]]
 
-echo "== admin set personal plan =="
+echo "== admin set pro plan =="
 curl -fsS -H "X-Admin-Token: $ADMIN_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"plan":"personal","planPeriod":"monthly"}' \
+  -d '{"plan":"pro","planPeriod":"monthly"}' \
   "$APP_URL/api/v1/admin/users/$USER_ID/plan" | tee /tmp/quota-plan.json
-python3 -c 'import json; d=json.load(open("/tmp/quota-plan.json")); assert d["plan"]=="personal"'
+python3 -c 'import json; d=json.load(open("/tmp/quota-plan.json")); assert d["plan"]=="pro"'
 
 echo "== upload allowed after plan =="
 UP=$(curl -fsS -c "$COOKIE" -b "$COOKIE" \

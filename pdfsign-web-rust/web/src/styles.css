@@ -541,3 +541,11 @@ a:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) {
   .skeleton { animation: none; }
 }
+
+.btn.btn-danger { background: #dc2626; color: #fff; border-color: #dc2626; }
+.btn.btn-danger:hover:not(:disabled) { background: #b91c1c; }
+.doc-actions { white-space: nowrap; }
+.doc-actions .doc-del { margin-left: 14px; color: #b91c1c; background: none; border: 0; padding: 0; font: inherit; font-size: 13px; cursor: pointer; }
+.doc-actions .doc-del:hover { text-decoration: underline; }
+a.linkish { color: var(--brand-ink); font-weight: 600; text-decoration: none; }
+a.linkish:hover { text-decoration: underline; }

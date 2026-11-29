@@ -86,6 +86,8 @@ pub async fn apply_in_tx(
     .bind(plan_changed)
     .execute(&mut **tx)
     .await?;
+    // Paid again: keep every remaining file, cancel any pending deletion.
+    crate::plans::keep_files(tx, p.user_id).await?;
     Ok(Applied {
         payment_id,
         email,

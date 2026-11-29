@@ -66,6 +66,8 @@ export function TermsPage() {
         <h2>6. Gói dịch vụ và thanh toán</h2>
         <p>
           Hạn mức và giá của từng gói được công bố tại mục Bảng giá trên trang chủ, đã gồm VAT. Mọi gói trả phí đều được xuất hóa đơn điện tử.
+          Gói Miễn phí có số file ký mỗi tháng giới hạn, sang tháng mới tự có lại. Gói trả phí có hiệu lực theo thời gian đã thanh toán; gia
+          hạn trước khi hết hạn thì thời gian mới được cộng nối tiếp. Khách hàng cần hạn mức lớn hơn được cấu hình riêng theo thỏa thuận.
         </p>
         <h2>7. Giới hạn trách nhiệm</h2>
         <p>
@@ -79,9 +81,22 @@ export function TermsPage() {
         </ul>
         <h2>8. Lưu trữ dữ liệu</h2>
         <p>
-          Tài liệu tải lên và tài liệu đã ký được lưu trên máy chủ do Digitech vận hành và <strong>tự xóa sau 2 ngày</strong>. Bạn cần tải về
-          và lưu bản sao tài liệu đã ký trước khi hết hạn.
+          Tài liệu tải lên và tài liệu đã ký được lưu trên máy chủ do Digitech vận hành.
         </p>
+        <ul>
+          <li>
+            <strong>Gói Miễn phí và khách chưa đăng ký:</strong> tài liệu <strong>tự xóa sau 2 ngày</strong>. Bạn cần tải về và lưu bản sao
+            trước khi hết hạn.
+          </li>
+          <li>
+            <strong>Gói trả phí:</strong> tài liệu được lưu đến khi bạn tự xóa, trong giới hạn dung lượng của gói. Khi đầy dung lượng, bạn không
+            tải thêm được file mới cho đến khi xóa bớt hoặc nâng dung lượng; file đã lưu không bị xóa vì lý do này.
+          </li>
+          <li>
+            <strong>Khi gói trả phí hết hạn:</strong> tài liệu đã lưu được giữ thêm 30 ngày. Chúng tôi gửi email khi gói hết hạn và 7 ngày
+            trước khi xóa. Gia hạn trong thời gian này thì toàn bộ tài liệu được giữ lại; quá hạn, tài liệu bị xóa vĩnh viễn.
+          </li>
+        </ul>
         <h2>9. Chấm dứt dịch vụ</h2>
         <p>
           Chúng tôi có quyền tạm ngừng hoặc chấm dứt quyền truy cập của bạn nếu vi phạm Điều khoản dịch vụ. Bạn có thể ngừng sử dụng Dịch vụ bất
@@ -110,7 +125,7 @@ export function PrivacyPage() {
             <strong>Thông tin tài khoản:</strong> email, tên (nếu bạn nhập) và mật khẩu đã được băm khi bạn đăng ký.
           </li>
           <li>
-            <strong>Tài liệu PDF:</strong> file bạn tải lên để ký số. Tài liệu được mã hóa khi truyền tải (TLS) và tự xóa sau 2 ngày.
+            <strong>Tài liệu PDF:</strong> file bạn tải lên để ký số. Tài liệu được mã hóa khi truyền tải (TLS); gói Miễn phí tự xóa sau 2 ngày, gói trả phí lưu đến khi bạn xóa (xem Điều khoản, mục Lưu trữ dữ liệu).
           </li>
           <li>
             <strong>Mẫu chữ ký:</strong> cấu hình mẫu và ảnh con dấu, chữ ký tay bạn tải lên tài khoản.
@@ -138,7 +153,7 @@ export function PrivacyPage() {
             <strong>Mã hóa truyền tải:</strong> toàn bộ dữ liệu được truyền qua HTTPS/TLS.
           </li>
           <li>
-            <strong>Lưu trữ có thời hạn:</strong> tài liệu lưu trên máy chủ do Digitech vận hành, tự xóa sau 2 ngày; đường dẫn tải file có chữ
+            <strong>Lưu trữ có thời hạn:</strong> tài liệu lưu trên máy chủ do Digitech vận hành, gói Miễn phí tự xóa sau 2 ngày, gói trả phí giữ đến khi bạn xóa hoặc 30 ngày sau khi gói hết hạn; đường dẫn tải file có chữ
             ký và hết hạn sau vài phút.
           </li>
           <li>
@@ -152,7 +167,7 @@ export function PrivacyPage() {
         <h2>4. Truy cập của quản trị viên</h2>
         <p>
           Quản trị viên PDFSign có thể mở tài liệu bạn tải lên khi cần hỗ trợ bạn, xử lý sự cố hoặc xử lý vi phạm Điều khoản dịch vụ. Mỗi lần
-          mở hoặc tải về đều được ghi vào nhật ký kèm thời điểm và người thực hiện. Tài liệu vẫn tự xóa sau 2 ngày như mọi tài liệu khác.
+          mở hoặc tải về đều được ghi vào nhật ký kèm thời điểm và người thực hiện. Thời hạn lưu tài liệu vẫn theo gói của bạn như mọi tài liệu khác.
         </p>
         <h2>5. Chia sẻ thông tin</h2>
         <p>
@@ -174,7 +189,7 @@ export function PrivacyPage() {
         </ul>
         <h2>9. Lưu trữ và xóa dữ liệu</h2>
         <p>
-          Tài liệu tự xóa sau 2 ngày. Khi bạn yêu cầu xóa tài khoản, dữ liệu tài khoản và mẫu chữ ký được xóa trong vòng 30 ngày, trừ thông tin
+          Tài liệu được xóa theo thời hạn lưu của gói. Khi bạn yêu cầu xóa tài khoản, dữ liệu tài khoản và mẫu chữ ký được xóa trong vòng 30 ngày, trừ thông tin
           hóa đơn phải lưu theo quy định pháp luật.
         </p>
         <h2>10. Thay đổi chính sách</h2>

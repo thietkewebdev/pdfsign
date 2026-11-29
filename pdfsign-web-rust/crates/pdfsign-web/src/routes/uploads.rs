@@ -25,6 +25,11 @@ pub async fn create(
     user: AuthUser,
     Json(body): Json<CreateUpload>,
 ) -> AppResult<Json<Value>> {
+    // Fail early, before any bytes are sent.
+    crate::plans::assert_can_sign(&state, &user.0.id).await?;
+    if let Some(total) = body.total_bytes.filter(|t| *t > 0) {
+        crate::plans::assert_storage(&state, &user.0.id, total).await?;
+    }
     let id = generate_id("upl_");
     let chunk_size = body
         .chunk_size
@@ -123,13 +128,14 @@ pub async fn finish(
     if bytes.len() < 5 || &bytes[..4] != b"%PDF" {
         return Err(AppError::bad("File không phải PDF"));
     }
+    crate::plans::assert_storage(&state, &user.0.id, bytes.len() as i64).await?;
     let public_id = generate_public_id();
     let doc_id = generate_id("doc_");
     let ver_id = generate_id("ver_");
     let storage_key = format!("documents/{public_id}/v1.pdf");
     state.storage.upload(&storage_key, &bytes).await?;
     let title = title.unwrap_or_else(|| "Untitled".into());
-    let expires_at = crate::plans::expires_from_now(&state.cfg);
+    let expires_at = crate::plans::doc_expiry(&state, Some(&user.0.id)).await?;
     sqlx::query(
         r#"INSERT INTO documents (id, public_id, title, status, user_id, expires_at)
            VALUES ($1,$2,$3,'ACTIVE',$4,$5)"#,

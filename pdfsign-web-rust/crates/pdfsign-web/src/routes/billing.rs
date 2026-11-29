@@ -9,9 +9,12 @@ use serde_json::{json, Value};
 pub async fn plans(State(state): State<AppState>) -> AppResult<Json<Value>> {
     Ok(Json(json!({
         "vatIncluded": true,
-        "lead": "Giá đã gồm VAT. Có hóa đơn điện tử.",
+        "lead": "Giá đã gồm VAT. Có hóa đơn điện tử. Cần nhiều hơn, liên hệ để có hạn mức riêng.",
         "yearlyBonus": "Trả theo năm, tặng 2 tháng",
         "registeredTrialFiles": state.cfg.registered_trial_files,
+        "freeMonthlyFiles": state.cfg.registered_trial_files,
+        "fileRetentionHours": state.cfg.file_retention_hours,
+        "fileGraceDays": state.cfg.file_grace_days,
         "guestFreeFiles": crate::guest::GUEST_FREE_LIMIT,
         "plans": all_plans(),
         // Automatic VietQR checkout (SePay) available; otherwise contact sales.
@@ -59,7 +62,7 @@ pub async fn my_payments(State(state): State<AppState>, user: AuthUser) -> AppRe
         .map(|r| {
             json!({
                 "id": r.0, "amountVnd": r.1, "plan": r.2,
-                "planName": crate::plans::plan_by_id(&r.2).map(|d| d.name).unwrap_or(""),
+                "planName": crate::plans::plan_name(&r.2),
                 "planPeriod": r.3, "months": r.4, "method": r.5, "reference": r.6, "paidAt": r.7.to_rfc3339(),
             })
         })

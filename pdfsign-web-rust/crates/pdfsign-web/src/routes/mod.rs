@@ -41,7 +41,7 @@ pub fn router(state: AppState) -> Router {
         .route("/billing/orders/{order_id}", get(sepay::order_status))
         .route("/billing/sepay/webhook", post(sepay::webhook))
         .route("/documents", get(documents::list).post(documents::upload))
-        .route("/documents/{public_id}", get(documents::get_one))
+        .route("/documents/{public_id}", get(documents::get_one).delete(documents::delete_own))
         .route("/documents/{public_id}/file", get(documents::file))
         .route("/uploads", post(uploads::create))
         .route("/uploads/{id}/chunks/{n}", put(uploads::put_chunk))
@@ -71,6 +71,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/users/{user_id}/status", post(admin::set_user_status))
         .route("/admin/users/{user_id}/role", post(admin::set_user_role))
         .route("/admin/users/{user_id}/reset-password", post(admin::reset_password))
+        .route("/admin/users/{user_id}/limits", get(admin::user_limits).post(admin::set_user_limits))
         .route("/admin/documents", get(admin::list_documents))
         .route("/admin/documents/{public_id}", delete(admin::delete_document))
         .route("/admin/documents/{public_id}/versions", get(admin::document_versions))
@@ -80,6 +81,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/bank-transactions/{tx_id}/resolve", post(sepay::admin_resolve))
         .route("/admin/audit", get(admin::list_audit))
         .route("/admin/mail/test", post(admin::test_mail))
+        .route("/admin/maintenance/run", post(admin::run_maintenance))
         .route("/storage/{*key}", get(storage::get_file));
 
     let assets = state.cfg.web_dist.join("assets");

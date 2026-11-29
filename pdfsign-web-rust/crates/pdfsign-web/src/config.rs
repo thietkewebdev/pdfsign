@@ -22,6 +22,8 @@ pub struct Config {
     pub file_retention_hours: i64,
     /// One-time free signatures for newly registered accounts on plan=free.
     pub registered_trial_files: i32,
+    /// Days kept files survive after a paid plan ends (FILE_GRACE_DAYS, default 30).
+    pub file_grace_days: i64,
     /// Optional bearer token for admin plan endpoints (in addition to role=ADMIN).
     pub admin_token: Option<String>,
     /// Comma-separated CORS origins. Empty → derive from public_url + localhost.
@@ -138,10 +140,17 @@ impl Config {
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(48),
-            registered_trial_files: env::var("REGISTERED_TRIAL_FILES")
+            // Free plan: signed files per month (REGISTERED_TRIAL_FILES kept as an alias).
+            registered_trial_files: env::var("FREE_MONTHLY_FILES")
+                .or_else(|_| env::var("REGISTERED_TRIAL_FILES"))
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(5),
+            file_grace_days: env::var("FILE_GRACE_DAYS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .filter(|d: &i64| *d >= 1)
+                .unwrap_or(30),
             admin_token: env::var("ADMIN_TOKEN").ok().filter(|s| !s.is_empty()),
             cors_origins,
             site_host: env::var("SITE_HOST")

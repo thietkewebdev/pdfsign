@@ -64,30 +64,88 @@ pub async fn purge_document(
     Ok(())
 }
 
-/// Paid plans whose paid period ended fall back to free (logged in the admin audit).
+/// Paid plans whose paid period ended fall back to free (logged in the admin
+/// audit). Files they kept get FILE_GRACE_DAYS before deletion.
 pub async fn expire_plans(state: &AppState) -> anyhow::Result<usize> {
     let rows: Vec<(String, String, String)> = sqlx::query_as(
-        r#"UPDATE users u SET plan = 'free', plan_expires_at = NULL, quota_used = 0
-           FROM (SELECT id, plan FROM users
-                 WHERE plan <> 'free' AND plan_expires_at IS NOT NULL AND plan_expires_at <= NOW()
-                 FOR UPDATE) old
-           WHERE u.id = old.id
-           RETURNING u.id, u.email, old.plan"#,
+        r#"SELECT id, email, plan FROM users
+           WHERE plan <> 'free' AND plan_expires_at IS NOT NULL AND plan_expires_at <= NOW()
+           LIMIT 200"#,
     )
     .fetch_all(&state.db)
     .await?;
+    let mut n = 0;
     for (id, email, old_plan) in &rows {
-        let _ = sqlx::query(
+        let mut tx = state.db.begin().await?;
+        let changed = sqlx::query(
+            r#"UPDATE users SET plan = 'free', plan_expires_at = NULL, quota_used = 0
+               WHERE id = $1 AND plan <> 'free' AND plan_expires_at <= NOW()"#,
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if changed == 0 {
+            continue;
+        }
+        let delete_after = crate::plans::start_grace(&mut tx, id, state.cfg.file_grace_days)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.message))?;
+        sqlx::query(
             r#"INSERT INTO admin_audit (actor_email, action, target_type, target_id, target_label, detail)
                VALUES ('system', 'plan.expired', 'user', $1, $2, $3)"#,
         )
         .bind(id)
         .bind(email)
-        .bind(serde_json::json!({ "from": old_plan, "to": "free" }).to_string())
-        .execute(&state.db)
-        .await;
+        .bind(
+            serde_json::json!({ "from": old_plan, "to": "free",
+                "filesDeleteAfter": delete_after.map(|t| t.to_rfc3339()) })
+            .to_string(),
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        n += 1;
     }
-    Ok(rows.len())
+    Ok(n)
+}
+
+/// Emails during the grace period after a paid plan ended: one when it ends
+/// (files kept until …), one about 7 days before the files are deleted.
+pub async fn notify_file_grace(state: &AppState) -> anyhow::Result<usize> {
+    // Deletion time passed: the documents' own expiry purges them; stop tracking.
+    sqlx::query("UPDATE users SET files_delete_after = NULL, files_notice_stage = NULL WHERE files_delete_after <= NOW()")
+        .execute(&state.db)
+        .await?;
+    type Row = (String, String, Option<String>, chrono::DateTime<chrono::Utc>, Option<String>);
+    let rows: Vec<Row> = sqlx::query_as(
+        r#"SELECT id, email, name, files_delete_after, files_notice_stage FROM users
+           WHERE files_delete_after IS NOT NULL AND plan = 'free' AND NOT is_disabled
+             AND (files_notice_stage IS NULL
+                  OR (files_notice_stage = 'ended' AND files_delete_after <= NOW() + INTERVAL '7 days'))
+           LIMIT 200"#,
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let mut n = 0;
+    for (id, email, name, when, stage) in rows {
+        let final_notice = stage.as_deref() == Some("ended")
+            || when <= chrono::Utc::now() + chrono::Duration::days(7);
+        let (msg, next) = if final_notice {
+            (crate::mail::files_deleting_soon(&state.cfg, &email, name.as_deref(), &crate::mail::vn_date(when), &format!("{id}-{}", when.timestamp())), "final")
+        } else {
+            (crate::mail::plan_ended(&state.cfg, &email, name.as_deref(), &crate::mail::vn_date(when), &format!("{id}-{}", when.timestamp())), "ended")
+        };
+        if crate::mail::send(&state.cfg, msg).await.is_ok() {
+            sqlx::query("UPDATE users SET files_notice_stage = $2 WHERE id = $1")
+                .bind(&id)
+                .bind(next)
+                .execute(&state.db)
+                .await?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// One email per paid period, about 7 days before it ends.
@@ -110,9 +168,7 @@ pub async fn remind_expiring_plans(state: &AppState) -> anyhow::Result<usize> {
     .await?;
     let mut n = 0;
     for (id, email, name, plan, expires) in rows {
-        let plan_name = crate::plans::plan_by_id(&plan)
-            .map(|p| p.name)
-            .unwrap_or("trả phí");
+        let plan_name = crate::plans::plan_name(&plan);
         let key = format!("{id}-{}", expires.timestamp());
         let msg = crate::mail::plan_expiring(
             &state.cfg,
@@ -159,6 +215,18 @@ pub fn spawn_cleanup_loop(state: AppState) {
                 Ok(_) => {}
                 Err(e) => tracing::error!(error = %e, "plan expiry failed"),
             }
+            if let Err(e) = notify_file_grace(&state).await {
+                tracing::error!(error = %e, "file grace notices failed");
+            }
         }
     });
+}
+
+/// Run every scheduled job once (admin "run maintenance now" and tests).
+pub async fn run_maintenance(state: &AppState) -> anyhow::Result<serde_json::Value> {
+    crate::routes::sepay::expire_orders(state).await;
+    let expired = expire_plans(state).await?;
+    let notices = notify_file_grace(state).await?;
+    let purged = purge_expired(state).await?;
+    Ok(serde_json::json!({ "plansExpired": expired, "graceNotices": notices, "purged": purged }))
 }

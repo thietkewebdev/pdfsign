@@ -8,7 +8,7 @@ use crate::guest::{
     assert_under_limit, ensure_guest, guest_from_jar, record_completion, GUEST_FREE_LIMIT,
 };
 use crate::placement::Placement;
-use crate::plans::{assert_can_sign, expires_from_now, record_signed_usage, retention_label};
+use crate::plans::{assert_can_sign, record_signed_usage, retention_label};
 use crate::services::verify_complete::{maybe_upgrade, verify_signed_pdf};
 use crate::state::AppState;
 use axum::extract::{Multipart, Path, Query, State};
@@ -715,7 +715,12 @@ pub async fn complete(
     record_completion(&state, &job.id, &job.document_id).await?;
 
     // Refresh file retention clock from sign time; count toward account quota.
-    let new_expires = expires_from_now(&state.cfg);
+    let owner: Option<String> = sqlx::query_scalar("SELECT user_id FROM documents WHERE id = $1")
+        .bind(&job.document_id)
+        .fetch_optional(&state.db)
+        .await?
+        .flatten();
+    let new_expires = crate::plans::doc_expiry(&state, owner.as_deref()).await?;
     let _ =
         sqlx::query(r#"UPDATE documents SET expires_at = $2 WHERE id = $1 AND purged_at IS NULL"#)
             .bind(&job.document_id)

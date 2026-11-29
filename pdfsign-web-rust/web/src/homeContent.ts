@@ -166,7 +166,7 @@ export const HOME = {
       },
       {
         title: "File tự xóa sau khi hết hạn lưu",
-        body: "Bạn có thể xóa ngay sau khi tải file về.",
+        body: "Gói Miễn phí tự xóa sau 2 ngày. Gói Pro lưu lâu dài, bạn xóa lúc nào cũng được.",
         fact: "fileRetentionDays" as const,
       },
       {
@@ -216,11 +216,11 @@ export const HOME = {
       },
       {
         q: "Gói miễn phí được ký bao nhiêu file?",
-        a: "Khách chưa đăng ký được ký thử 2 file. Tài khoản mới (gói Miễn phí) có thêm 5 file dùng thử một lần — không phải hạn mức hàng tháng. Sau đó cần chọn gói Cá nhân / Doanh nghiệp / Không giới hạn.",
+        a: "Chưa đăng ký được ký thử 2 file. Tạo tài khoản miễn phí thì ký được 5 file mỗi tháng, sang tháng mới tự có lại. Cần nhiều hơn thì nâng cấp Pro: 100.000đ/tháng cho 100 file và lưu file lâu dài.",
       },
       {
         q: "File tải lên được lưu bao lâu?",
-        a: "File tải lên và file đã ký tự xóa sau 2 ngày. Hãy tải về máy trước khi hết hạn.",
+        a: "Gói Miễn phí: file tự xóa sau 2 ngày, nhớ tải về máy. Gói Pro: file được lưu lâu dài (1GB) cho đến khi bạn tự xóa; nếu gói hết hạn, file được giữ thêm 30 ngày để bạn gia hạn hoặc tải về.",
       },
       {
         q: "Làm sao kiểm tra một file đã ký?",

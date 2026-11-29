@@ -68,8 +68,9 @@ Put nginx/caddy in front for TLS; proxy to `LISTEN` (default `127.0.0.1:8080`).
 | `STORAGE_DIR` | yes | Local PDF blob root |
 | `DOWNLOADS_DIR` | no | Public installer/static files at `/downloads/*` (default `./downloads`) |
 | `WEB_DIST` | yes | Path to `index.html` + `assets/` |
-| `FILE_RETENTION_HOURS` | no | Default `48` — hourly cleanup deletes blobs |
-| `REGISTERED_TRIAL_FILES` | no | Default `5` one-time trial for plan=`free` |
+| `FILE_RETENTION_HOURS` | no | Default `48` — Free/guest PDFs are deleted after this; Pro PDFs are kept |
+| `FREE_MONTHLY_FILES` | no | Default `5` signed files per month on Free (`REGISTERED_TRIAL_FILES` still accepted) |
+| `FILE_GRACE_DAYS` | no | Default `30` — days kept PDFs survive after Pro ends (emails at expiry and 7 days before deletion) |
 | `ADMIN_TOKEN` | recommended | Bearer / `X-Admin-Token` for plan admin API |
 | `COOKIE_SECURE` | prod | `1` behind HTTPS |
 | `LISTEN` | no | Default `0.0.0.0:8080` |

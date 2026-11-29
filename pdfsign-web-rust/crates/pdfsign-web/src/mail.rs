@@ -274,7 +274,7 @@ pub fn plan_expiring(
         &format!("Gói {plan_name} hết hạn ngày {expires}."),
         &format!("Gói {plan_name} sắp hết hạn"),
         &format!(
-            "<p>{}</p><p>Gói <b>{}</b> của bạn hết hạn ngày <b>{}</b>. Sau ngày này tài khoản về gói Miễn phí và không ký thêm được file. Gia hạn để không bị gián đoạn: chuyển khoản hoặc nhắn Zalo 0984.056.777.</p>",
+            "<p>{}</p><p>Gói <b>{}</b> của bạn hết hạn ngày <b>{}</b>. Sau ngày này tài khoản về gói Miễn phí (5 file mỗi tháng), các file đã lưu được giữ thêm 30 ngày rồi tự xóa. Gia hạn để không bị gián đoạn: thanh toán VietQR trong trang Cài đặt hoặc nhắn Zalo 0984.056.777.</p>",
             hello(name),
             esc(plan_name),
             esc(expires)
@@ -293,6 +293,66 @@ pub fn plan_expiring(
         text,
         tag: "plan_expiring",
         idempotency_key: Some(format!("pdfsign-expiring-{key}")),
+    }
+}
+
+/// The paid plan ended; kept files survive until `delete_on`.
+pub fn plan_ended(cfg: &Config, to: &str, name: Option<&str>, delete_on: &str, key: &str) -> Email {
+    let base = cfg.public_url.trim_end_matches('/');
+    let link = format!("{base}/settings");
+    let html = layout(
+        cfg,
+        &format!("File của bạn được giữ đến {delete_on}."),
+        "Gói Pro đã hết hạn",
+        &format!(
+            "<p>{}</p><p>Gói Pro của bạn đã hết hạn, tài khoản chuyển về gói Miễn phí. Các file đã lưu <b>vẫn còn nguyên đến hết ngày {}</b>. Sau ngày này file sẽ bị xóa vĩnh viễn.</p><p>Gia hạn trước ngày đó để giữ toàn bộ file. Bạn cũng có thể đăng nhập để tải về những file cần giữ.</p>",
+            hello(name),
+            esc(delete_on)
+        ),
+        Some(Btn { label: "Gia hạn gói Pro", url: &link }),
+        "Bạn nhận email này vì gói trả phí PDFSign của bạn vừa hết hạn.",
+    );
+    let text = format!(
+        "{}\n\nGói Pro đã hết hạn. File đã lưu được giữ đến hết ngày {delete_on}, sau đó bị xóa.\nGia hạn: {link}",
+        hello(name)
+    );
+    Email {
+        to: to.into(),
+        subject: format!("Gói Pro đã hết hạn, file được giữ đến {delete_on}"),
+        html,
+        text,
+        tag: "plan_ended",
+        idempotency_key: Some(format!("pdfsign-plan-ended-{key}")),
+    }
+}
+
+/// Last reminder before kept files are deleted.
+pub fn files_deleting_soon(cfg: &Config, to: &str, name: Option<&str>, delete_on: &str, key: &str) -> Email {
+    let base = cfg.public_url.trim_end_matches('/');
+    let link = format!("{base}/settings");
+    let html = layout(
+        cfg,
+        &format!("File sẽ bị xóa vào {delete_on}."),
+        "File của bạn sắp bị xóa",
+        &format!(
+            "<p>{}</p><p>Các file đã lưu trên PDFSign sẽ bị <b>xóa vĩnh viễn vào ngày {}</b> vì gói Pro đã hết hạn. Gia hạn ngay để giữ lại, hoặc đăng nhập để tải về những file cần giữ.</p>",
+            hello(name),
+            esc(delete_on)
+        ),
+        Some(Btn { label: "Gia hạn để giữ file", url: &link }),
+        "Bạn nhận email này vì file của bạn trên PDFSign sắp bị xóa.",
+    );
+    let text = format!(
+        "{}\n\nFile đã lưu sẽ bị xóa vĩnh viễn vào ngày {delete_on}. Gia hạn: {link}",
+        hello(name)
+    );
+    Email {
+        to: to.into(),
+        subject: format!("File của bạn sẽ bị xóa ngày {delete_on}"),
+        html,
+        text,
+        tag: "files_deleting",
+        idempotency_key: Some(format!("pdfsign-files-deleting-{key}")),
     }
 }
 

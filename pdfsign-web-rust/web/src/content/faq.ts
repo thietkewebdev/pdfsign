@@ -23,7 +23,7 @@ export const FAQ_ITEMS = [
   {
     question: "Dữ liệu tài liệu có an toàn không?",
     answer:
-      "An toàn. Tài liệu được truyền qua HTTPS (mã hóa TLS) và lưu trên máy chủ do Digitech vận hành, tự xóa sau 2 ngày. Quan trọng nhất: khóa riêng (private key) không bao giờ rời khỏi USB Token — việc ký diễn ra hoàn toàn trên máy tính của bạn qua app PDFSign, máy chủ chỉ nhận lại file đã ký, không thấy khóa hay mã PIN.",
+      "An toàn. Tài liệu được truyền qua HTTPS (mã hóa TLS) và lưu trên máy chủ do Digitech vận hành (gói Miễn phí tự xóa sau 2 ngày, gói Pro lưu đến khi bạn xóa). Quan trọng nhất: khóa riêng (private key) không bao giờ rời khỏi USB Token — việc ký diễn ra hoàn toàn trên máy tính của bạn qua app PDFSign, máy chủ chỉ nhận lại file đã ký, không thấy khóa hay mã PIN.",
   },
   {
     question: "PDFSignPro Signer là gì? Có bắt buộc cài không?",
@@ -38,12 +38,12 @@ export const FAQ_ITEMS = [
   {
     question: "Có phí sử dụng không?",
     answer:
-      "Khách chưa đăng ký được ký thử miễn phí 2 file; tài khoản mới có thêm 5 lượt dùng thử. Sau đó chọn gói Cá nhân, Doanh nghiệp hoặc Không giới hạn tùy số file mỗi tháng. Xác minh chữ ký và công cụ ký PDF bằng ảnh chữ ký luôn miễn phí. Mọi gói trả phí đều có hóa đơn VAT.",
+      "Có gói miễn phí: chưa đăng ký được ký thử 2 file, tạo tài khoản thì ký 5 file mỗi tháng. Gói Pro 100.000đ/tháng (1.000.000đ/năm) cho 100 file mỗi tháng và lưu file lâu dài 1GB. Doanh nghiệp cần nhiều hơn liên hệ để có hạn mức riêng. Xác minh chữ ký và công cụ ký PDF bằng ảnh chữ ký luôn miễn phí. Gói trả phí có hóa đơn VAT.",
   },
   {
     question: "Tài liệu đã ký được lưu trữ bao lâu?",
     answer:
-      "File tải lên và file đã ký tự xóa khỏi máy chủ sau 2 ngày để bảo vệ dữ liệu của bạn. Hãy tải file đã ký về máy hoặc gửi cho đối tác trước khi hết hạn; thời gian còn lại hiện ngay trên trang tài liệu.",
+      "Gói Miễn phí: file tải lên và file đã ký tự xóa khỏi máy chủ sau 2 ngày, thời gian còn lại hiện ngay trên trang tài liệu. Gói Pro: file được lưu lâu dài cho đến khi bạn tự xóa, dung lượng 1GB. Khi gói Pro hết hạn, file được giữ thêm 30 ngày và có email nhắc trước khi xóa.",
   },
   {
     question: "Có hỗ trợ ký trên macOS / Linux không?",

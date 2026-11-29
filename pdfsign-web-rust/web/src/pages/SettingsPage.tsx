@@ -3,14 +3,13 @@ import { useSearchParams } from "react-router-dom";
 import { api, type User } from "../api";
 import { checkoutEnabled, useCheckoutEnabled } from "../checkout";
 import ContactPlanModal from "../components/ContactPlanModal";
-import { BillingPeriod, formatVnd, periodSuffix, Plan, PLANS, priceFor, YEARLY_BONUS } from "../plans";
+import { BillingPeriod, CONTACT_PLAN, formatBytes, formatVnd, periodSuffix, Plan, planLabel, PLANS, priceFor, YEARLY_BONUS } from "../plans";
+import { HOME_FACTS } from "../homeContent";
 import "../billing.css";
 
 const CheckoutModal = lazy(() => import("../components/CheckoutModal"));
 
-function planName(plan: string): string {
-  return PLANS.find((p) => p.id === plan)?.name ?? plan;
-}
+const planName = planLabel;
 
 type Quota = NonNullable<User["quota"]> & {
   plan?: string;
@@ -19,6 +18,10 @@ type Quota = NonNullable<User["quota"]> & {
   monthlyFileQuota?: number | null;
   quotaUsed?: number;
   planExpiresAt?: string | null;
+  keepsFiles?: boolean;
+  storageUsedBytes?: number;
+  storageLimitBytes?: number | null;
+  filesDeleteAfter?: string | null;
 };
 
 type Payment = {
@@ -42,16 +45,11 @@ function vnDate(iso?: string | null): string {
   return iso ? new Date(iso).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
 }
 
-function quotaLine(q: Quota | undefined, plan: string): string {
+function quotaLine(q: Quota | undefined): string {
   if (!q) return "—";
-  if (plan === "unlimited") return "Không giới hạn file";
-  if (plan === "free") {
-    const rem = q.trialRemaining ?? q.remaining ?? 0;
-    return `Còn ${rem} file dùng thử`;
-  }
   const used = q.quotaUsed ?? 0;
   const limit = q.monthlyFileQuota;
-  if (limit != null) return `Đã dùng ${used}/${limit} file tháng này`;
+  if (limit != null) return `Đã ký ${used}/${limit} file tháng này`;
   return q.remaining == null ? "—" : `Còn ${q.remaining} file`;
 }
 
@@ -127,7 +125,7 @@ export default function SettingsPage({ user, onUser }: { user: User; onUser?: (u
           <div className="bill-plan-name">{planName(plan)}</div>
           <p className="bill-plan-meta">
             {plan === "free"
-              ? "Nâng cấp để ký nhiều file mỗi tháng, có dấu thời gian và lịch sử ký."
+              ? "Nâng cấp Pro để ký 100 file mỗi tháng và lưu file lâu dài."
               : quota?.planExpiresAt
                 ? `Hết hạn ngày ${vnDate(quota.planExpiresAt)}${left != null && left >= 0 ? `, còn ${left} ngày` : ""}`
                 : "Không giới hạn thời gian"}
@@ -135,15 +133,36 @@ export default function SettingsPage({ user, onUser }: { user: User; onUser?: (u
           {left != null && left >= 0 && left <= 7 && (
             <p className="bill-warn">Gói sắp hết hạn. Gia hạn bên dưới, thời gian mới cộng nối tiếp ngày hết hạn hiện tại.</p>
           )}
+          {quota?.filesDeleteAfter && (
+            <p className="bill-warn">
+              Gói Pro đã hết hạn. File đã lưu sẽ bị xóa ngày <b>{vnDate(quota.filesDeleteAfter)}</b>. Gia hạn để giữ toàn bộ file, hoặc tải về
+              những file cần giữ.
+            </p>
+          )}
           <div className="bill-usage">
-            <span>Hạn mức</span>
-            <strong>{quotaLine(quota, plan)}</strong>
+            <span>File ký</span>
+            <strong>{quotaLine(quota)}</strong>
           </div>
           {quota?.monthlyFileQuota ? (
             <div className="bill-meter" aria-hidden>
               <span style={{ width: `${Math.min(100, ((quota.quotaUsed ?? 0) / quota.monthlyFileQuota) * 100)}%` }} />
             </div>
           ) : null}
+          {quota?.storageLimitBytes ? (
+            <>
+              <div className="bill-usage">
+                <span>Lưu trữ</span>
+                <strong>
+                  {formatBytes(quota.storageUsedBytes ?? 0)} / {formatBytes(quota.storageLimitBytes)}
+                </strong>
+              </div>
+              <div className={`bill-meter ${(quota.storageUsedBytes ?? 0) / quota.storageLimitBytes > 0.9 ? "is-full" : ""}`} aria-hidden>
+                <span style={{ width: `${Math.min(100, ((quota.storageUsedBytes ?? 0) / quota.storageLimitBytes) * 100)}%` }} />
+              </div>
+            </>
+          ) : (
+            <p className="bill-note">File tự xóa sau 2 ngày. Gói Pro lưu file lâu dài.</p>
+          )}
         </section>
 
         <section className="card card-pad bill-profile" aria-labelledby="bill-profile">
@@ -200,16 +219,27 @@ export default function SettingsPage({ user, onUser }: { user: User; onUser?: (u
                   <span>{periodSuffix(period)}</span>
                 </div>
                 <ul>
-                  {p.features.slice(0, 3).map((f) => (
+                  {p.features.map((f) => (
                     <li key={f}>{f}</li>
                   ))}
                 </ul>
-                <button type="button" className={`btn ${current || p.featured ? "btn-primary" : "btn-ghost"}`} onClick={() => choose(p, period)}>
-                  {checkoutOn === false ? "Liên hệ nâng cấp" : current ? "Gia hạn" : "Thanh toán"}
+                <button type="button" className="btn btn-primary" onClick={() => choose(p, period)}>
+                  {checkoutOn === false ? "Liên hệ nâng cấp" : current ? "Gia hạn" : `Nâng cấp ${p.name}`}
                 </button>
               </article>
             );
           })}
+          <article className="bill-option bill-option-contact">
+            <div className="bill-option-top">
+              <h3>Doanh nghiệp</h3>
+            </div>
+            <p className="bill-option-blurb">{CONTACT_PLAN.title}</p>
+            <div className="bill-option-price">Liên hệ</div>
+            <p className="bill-contact-body">{CONTACT_PLAN.body}</p>
+            <a className="btn btn-ghost" href={HOME_FACTS.zaloUrl || "https://zalo.me/0984056777"} target="_blank" rel="noreferrer">
+              Nhắn Zalo {HOME_FACTS.hotline || "0984.056.777"}
+            </a>
+          </article>
         </div>
       </section>
 

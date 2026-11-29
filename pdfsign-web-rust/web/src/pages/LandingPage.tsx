@@ -8,7 +8,7 @@ import Icon from "../components/Icon";
 import SigningDemo from "../components/SigningDemo";
 import UploadCard from "../components/UploadCard";
 import { HOME, HOME_FACTS, WINDOWS_APP_VERSION, WINDOWS_INSTALLER_URL } from "../homeContent";
-import { BillingPeriod, periodSuffix, Plan, PLANS, PRICING_LEAD, priceFor, YEARLY_BONUS } from "../plans";
+import { BillingPeriod, CONTACT_PLAN, periodSuffix, Plan, PLANS, PRICING_LEAD, priceFor, YEARLY_BONUS } from "../plans";
 import "../home.css";
 
 const CheckoutModal = lazy(() => import("../components/CheckoutModal"));
@@ -147,7 +147,7 @@ export default function LandingPage({ user, onAuth }: { user: User | null; onAut
                   </span>
                   <div>
                     <b>Máy chủ PDFSign</b>
-                    <span>Chỉ nhận file đã ký, tự xóa sau 2 ngày</span>
+                    <span>Chỉ nhận file đã ký, gói Miễn phí tự xóa sau 2 ngày</span>
                   </div>
                 </li>
               </ol>
@@ -264,7 +264,7 @@ export default function LandingPage({ user, onAuth }: { user: User | null; onAut
         <div className="home-wrap">
           <div className="lp-pricing-head">
             <div>
-              <h2 className="lp-h2">Bảng giá linh hoạt</h2>
+              <h2 className="lp-h2">Bảng giá</h2>
               <p className="lp-sub">{PRICING_LEAD}</p>
             </div>
             <div className="billing-toggle" role="group" aria-label="Chu kỳ thanh toán">
@@ -303,6 +303,20 @@ export default function LandingPage({ user, onAuth }: { user: User | null; onAut
                 )}
               </article>
             ))}
+            <article className="lp-price lp-price-contact">
+              <h3>Doanh nghiệp</h3>
+              <p className="lp-price-blurb">{CONTACT_PLAN.title}</p>
+              <div className="lp-price-amt">Liên hệ</div>
+              <ul>
+                <li>Số file mỗi tháng theo nhu cầu</li>
+                <li>Dung lượng lưu trữ riêng</li>
+                <li>Hóa đơn, hợp đồng theo công ty</li>
+                <li>Hỗ trợ cài đặt tận nơi</li>
+              </ul>
+              <a className="btn btn-ghost" href={facts.zaloUrl || "https://zalo.me/0984056777"} target="_blank" rel="noreferrer">
+                Nhắn Zalo tư vấn
+              </a>
+            </article>
           </div>
         </div>
       </section>
@@ -361,7 +375,7 @@ export default function LandingPage({ user, onAuth }: { user: User | null; onAut
         open={gateOpen}
         onClose={() => setGateOpen(false)}
         onAuth={onAuthed}
-        resumeHint="Đã dùng hết 2 file ký thử dành cho khách. Đăng nhập hoặc tạo tài khoản (có thêm 5 lượt dùng thử) để tiếp tục ký file này."
+        resumeHint="Đã dùng hết 2 file ký thử dành cho khách. Đăng nhập hoặc tạo tài khoản miễn phí (5 file mỗi tháng) để tiếp tục ký file này."
       />
       {buyPlan && (
         <Suspense fallback={null}>

@@ -107,6 +107,8 @@ jobs:
         run: bash pdfsign-web-rust/scripts/test-admin.sh
       - name: Email (DigiMail) + password reset + Google sign-in
         run: bash pdfsign-web-rust/scripts/test-auth-mail.sh
+      - name: Plans (Free/Pro, storage, file retention, grace period)
+        run: bash pdfsign-web-rust/scripts/test-plans.sh
       - name: Automatic payment (SePay VietQR webhook)
         run: bash pdfsign-web-rust/scripts/test-sepay.sh
       - name: Dump server log on failure

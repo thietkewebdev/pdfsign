@@ -4,7 +4,7 @@ import { api, ApiError, Doc, documentStatusLabel, formatRemaining, uploadPdf, Us
 import Icon from "../components/Icon";
 import StampPreview from "../components/StampPreview";
 import { WINDOWS_APP_VERSION, WINDOWS_INSTALLER_URL } from "../homeContent";
-import { PLANS } from "../plans";
+import { planLabel } from "../plans";
 import { listTemplates, TemplateList } from "../stamp";
 import { useToast } from "../toast";
 
@@ -108,7 +108,7 @@ export default function DashboardPage({ user }: { user: User }) {
     { done: stats.signedAll > 0, label: "Ký tài liệu đầu tiên", action: () => inputRef.current?.click() },
   ];
   const doneSteps = steps.filter((s) => s.done).length;
-  const planName = PLANS.find((p) => p.id === (quota?.plan || user.plan))?.name || "Miễn phí";
+  const planName = planLabel(quota?.plan || user.plan);
   const firstName = (user.name || user.email.split("@")[0]).trim().split(/\s+/).slice(-1)[0];
   const recent = (docs || []).slice(0, 6);
 
@@ -170,7 +170,7 @@ export default function DashboardPage({ user }: { user: User }) {
           ) : (
             <div className="dash-drop-text">
               <strong>Kéo PDF vào đây để ký</strong>
-              <span>Hoặc bấm để chọn file · tối đa 50MB · tự xóa khỏi máy chủ sau 2 ngày</span>
+              <span>Hoặc bấm để chọn file, tối đa 50MB</span>
             </div>
           )}
           <span className="btn btn-primary btn-sm dash-drop-btn">Chọn file</span>
@@ -377,9 +377,9 @@ function Kpi({
 function QuotaCard({ quota, planName }: { quota: Quota | null; planName: string }) {
   if (!quota) return <div className="card card-pad dash-quota"><div className="skeleton" style={{ height: 110 }} /></div>;
   const monthly = quota.monthlyFileQuota;
-  const trial = quota.plan === "free" || monthly == null;
-  const used = trial ? quota.trialFilesUsed : quota.quotaUsed;
-  const limit = trial ? quota.trialFilesLimit : monthly;
+  const trial = quota.plan === "free";
+  const used = quota.quotaUsed;
+  const limit = monthly ?? (trial ? quota.trialFilesLimit : null);
   const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
   return (
     <div className="card card-pad dash-quota">
@@ -394,7 +394,7 @@ function QuotaCard({ quota, planName }: { quota: Quota | null; planName: string 
       {limit ? (
         <>
           <div className="dash-quota-num">
-            <strong>{Math.max(0, limit - used)}</strong> / {limit} lượt ký {trial ? "dùng thử" : "tháng này"}
+            <strong>{Math.max(0, limit - used)}</strong> / {limit} file còn lại tháng này
           </div>
           <div className={`progress ${pct >= 90 ? "progress-warn" : ""}`}>
             <i style={{ width: `${pct}%` }} />
@@ -406,11 +406,17 @@ function QuotaCard({ quota, planName }: { quota: Quota | null; planName: string 
         </div>
       )}
       <p className="tiny" style={{ margin: "10px 0 0" }}>
-        {quota.upgradeRequired ? "Đã hết lượt. Nâng cấp gói để ký tiếp." : "Xác minh chữ ký không giới hạn, miễn phí."}
+        {quota.upgradeRequired
+          ? trial
+            ? "Đã hết file miễn phí tháng này. Nâng cấp Pro để ký tiếp."
+            : "Đã hết file tháng này. Liên hệ để nâng hạn mức."
+          : trial
+            ? "File tự xóa sau 2 ngày. Pro: 100 file/tháng, lưu file lâu dài."
+            : "File của bạn được lưu lâu dài."}
       </p>
       {(quota.upgradeRequired || trial) && (
         <Link className="btn btn-soft btn-sm" to="/settings" style={{ marginTop: 12 }}>
-          Nâng cấp gói
+          {trial ? "Nâng cấp Pro" : "Xem gói"}
         </Link>
       )}
     </div>

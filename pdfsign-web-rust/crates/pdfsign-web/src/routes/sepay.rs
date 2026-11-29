@@ -77,7 +77,7 @@ const ORDER_COLS: &str =
     "id, code, plan, plan_period, months, amount_vnd, status, created_at, expires_at, paid_at";
 
 fn order_json(state: &AppState, o: &OrderRow) -> Value {
-    let plan_name = plan_by_id(&o.2).map(|d| d.name).unwrap_or("");
+    let plan_name = crate::plans::plan_name(&o.2);
     let cfg = &state.cfg;
     json!({
         "id": o.0,

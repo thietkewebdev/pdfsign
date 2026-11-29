@@ -2,7 +2,7 @@ use crate::auth::{user_from_jar, AuthUser, OptionalUser};
 use crate::crypto::{generate_id, generate_public_id};
 use crate::error::{AppError, AppResult};
 use crate::guest::{assert_under_limit, ensure_guest, guest_from_jar, GUEST_FREE_LIMIT};
-use crate::plans::{assert_can_sign, expires_from_now, retention_label};
+use crate::plans::{assert_can_sign, retention_label};
 use crate::state::AppState;
 use axum::extract::{Multipart, Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -37,7 +37,12 @@ struct DocListRow {
 
 fn expiry_fields(state: &AppState, expires_at: Option<chrono::DateTime<Utc>>) -> Value {
     let hours = state.cfg.file_retention_hours;
-    let label = retention_label(hours);
+    // No expiry = kept by a paid plan.
+    let label = if expires_at.is_none() {
+        "Lưu lâu dài".to_string()
+    } else {
+        retention_label(hours)
+    };
     let remaining_secs = expires_at.map(|e| (e - Utc::now()).num_seconds().max(0));
     json!({
         "expiresAt": expires_at.map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
@@ -54,7 +59,7 @@ pub async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Js
            FROM documents d
            WHERE d.user_id = $1 AND d.status = 'ACTIVE' AND d.purged_at IS NULL
            ORDER BY d.created_at DESC
-           LIMIT 100"#,
+           LIMIT 1000"#,
     )
     .bind(&user.0.id)
     .fetch_all(&state.db)
@@ -81,10 +86,16 @@ pub async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Js
             v
         })
         .collect();
+    let keeps = sqlx::query_scalar::<_, String>("SELECT plan FROM users WHERE id = $1")
+        .bind(&user.0.id)
+        .fetch_optional(&state.db)
+        .await?
+        .is_some_and(|p| p != crate::plans::PLAN_FREE);
     Ok(Json(json!({
         "documents": docs,
         "retentionHours": state.cfg.file_retention_hours,
-        "retentionLabel": retention_label(state.cfg.file_retention_hours),
+        "retentionLabel": if keeps { "Gói Pro: file được lưu lâu dài".to_string() } else { retention_label(state.cfg.file_retention_hours) },
+        "keepsFiles": keeps,
     })))
 }
 
@@ -158,6 +169,7 @@ pub async fn upload(
     if let Some(ref uid) = owner {
         // Registered accounts need remaining trial/plan quota to upload for signing.
         assert_can_sign(&state, uid).await?;
+        crate::plans::assert_storage(&state, uid, bytes.len() as i64).await?;
     } else {
         let (j, guest) = ensure_guest(&state, jar, &headers).await?;
         jar = j;
@@ -167,7 +179,8 @@ pub async fn upload(
     }
 
     state.storage.upload(&storage_key, &bytes).await?;
-    let expires_at = expires_from_now(&state.cfg);
+    // Paid accounts keep their files; Free and guests get the retention window.
+    let expires_at = crate::plans::doc_expiry(&state, owner.as_deref()).await?;
 
     sqlx::query(
         r#"INSERT INTO documents (id, public_id, title, status, user_id, guest_id, expires_at)
@@ -209,7 +222,7 @@ pub async fn upload(
         "guestLimit": GUEST_FREE_LIMIT,
     });
     if let Value::Object(ref mut map) = body {
-        if let Value::Object(extra) = expiry_fields(&state, Some(expires_at)) {
+        if let Value::Object(extra) = expiry_fields(&state, expires_at) {
             map.extend(extra);
         }
     }
@@ -359,4 +372,22 @@ pub async fn file(
         ],
         bytes,
     ))
+}
+
+/// The owner deletes one of their documents (frees storage on paid plans).
+pub async fn delete_own(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(public_id): Path<String>,
+) -> AppResult<Json<Value>> {
+    let id: String = sqlx::query_scalar(
+        "SELECT id FROM documents WHERE (public_id = $1 OR id = $1) AND user_id = $2 AND purged_at IS NULL",
+    )
+    .bind(&public_id)
+    .bind(&user.0.id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("Không tìm thấy tài liệu"))?;
+    crate::retention::purge_document(&state, &id, "PURGED").await?;
+    Ok(Json(json!({ "ok": true })))
 }

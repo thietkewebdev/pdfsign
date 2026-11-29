@@ -354,7 +354,7 @@ pub async fn set_user_plan(
     let actor = require_admin(&state, &jar, &headers).await?;
     if !is_valid_plan(&body.plan) {
         return Err(AppError::bad(format!(
-            "Gói không hợp lệ (free|personal|business|unlimited): {}",
+            "Gói không hợp lệ (free|pro): {}",
             body.plan
         )));
     }
@@ -371,9 +371,10 @@ pub async fn set_user_plan(
         body.expires_at
     };
     let (id, email, _, _) = load_user(&state, &user_id).await?;
-    let (old_plan,): (String,) = sqlx::query_as("SELECT plan FROM users WHERE id = $1")
+    let mut tx = state.db.begin().await?;
+    let (old_plan,): (String,) = sqlx::query_as("SELECT plan FROM users WHERE id = $1 FOR UPDATE")
         .bind(&id)
-        .fetch_one(&state.db)
+        .fetch_one(&mut *tx)
         .await?;
     sqlx::query(
         r#"UPDATE users SET plan = $2, plan_period = $3, plan_expires_at = $4,
@@ -384,8 +385,15 @@ pub async fn set_user_plan(
     .bind(&body.plan)
     .bind(&period)
     .bind(expires)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    // Paid keeps the user's files; dropping to Free starts the grace period.
+    if body.plan != PLAN_FREE {
+        crate::plans::keep_files(&mut tx, &id).await?;
+    } else if old_plan != PLAN_FREE {
+        crate::plans::start_grace(&mut tx, &id, state.cfg.file_grace_days).await?;
+    }
+    tx.commit().await?;
     audit(
         &state,
         &actor,
@@ -555,6 +563,76 @@ pub async fn reset_password(
     Ok(Json(
         json!({ "id": id, "email": email, "temporaryPassword": temp }),
     ))
+}
+
+/// Per-user limits for customers who need more than Pro ("liên hệ").
+pub async fn user_limits(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(user_id): Path<String>,
+) -> AppResult<Json<Value>> {
+    require_admin(&state, &jar, &headers).await?;
+    let (id, _, _, _) = load_user(&state, &user_id).await?;
+    let (custom_files, custom_mb): (Option<i32>, Option<i32>) =
+        sqlx::query_as("SELECT custom_file_quota, custom_storage_mb FROM users WHERE id = $1")
+            .bind(&id)
+            .fetch_one(&state.db)
+            .await?;
+    let q = crate::plans::quota_status(&state, &id).await?;
+    Ok(Json(json!({
+        "customFileQuota": custom_files,
+        "customStorageMb": custom_mb,
+        "filesPerMonth": q.monthly_file_quota,
+        "quotaUsed": q.quota_used,
+        "storageUsedBytes": q.storage_used_bytes,
+        "storageLimitBytes": q.storage_limit_bytes,
+        "keepsFiles": q.keeps_files,
+        "filesDeleteAfter": q.files_delete_after,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitsBody {
+    /// Files per month; null = plan default.
+    pub file_quota: Option<i32>,
+    /// Storage in MB for kept files; null = plan default.
+    pub storage_mb: Option<i32>,
+}
+
+pub async fn set_user_limits(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(user_id): Path<String>,
+    Json(body): Json<LimitsBody>,
+) -> AppResult<Json<Value>> {
+    let actor = require_admin(&state, &jar, &headers).await?;
+    if body.file_quota.is_some_and(|v| !(0..=1_000_000).contains(&v)) {
+        return Err(AppError::bad("Số file mỗi tháng từ 0 đến 1.000.000"));
+    }
+    if body.storage_mb.is_some_and(|v| !(0..=10_000_000).contains(&v)) {
+        return Err(AppError::bad("Dung lượng không hợp lệ"));
+    }
+    let (id, email, _, _) = load_user(&state, &user_id).await?;
+    sqlx::query("UPDATE users SET custom_file_quota = $2, custom_storage_mb = $3 WHERE id = $1")
+        .bind(&id)
+        .bind(body.file_quota)
+        .bind(body.storage_mb)
+        .execute(&state.db)
+        .await?;
+    audit(
+        &state,
+        &actor,
+        "user.limits",
+        "user",
+        &id,
+        &email,
+        json!({ "fileQuota": body.file_quota, "storageMb": body.storage_mb }),
+    )
+    .await;
+    user_limits(State(state), jar, headers, Path(id)).await
 }
 
 // ---------- Documents ----------
@@ -1001,4 +1079,16 @@ pub async fn test_mail(
         Ok(id) => Ok(Json(json!({ "ok": true, "to": to, "messageId": id }))),
         Err(e) => Err(AppError::new(StatusCode::BAD_GATEWAY, e)),
     }
+}
+
+/// Run the hourly jobs now (plan expiry, grace emails, file purge).
+pub async fn run_maintenance(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let actor = require_admin(&state, &jar, &headers).await?;
+    let r = crate::retention::run_maintenance(&state).await?;
+    audit(&state, &actor, "maintenance.run", "system", "", "", r.clone()).await;
+    Ok(Json(r))
 }

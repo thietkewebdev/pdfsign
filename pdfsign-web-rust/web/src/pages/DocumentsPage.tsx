@@ -13,14 +13,17 @@ export default function DocumentsPage() {
   const [drag, setDrag] = useState(false);
   const [pageDrag, setPageDrag] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
+  const [keeps, setKeeps] = useState(false);
+  const [removing, setRemoving] = useState<Doc | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const nav = useNavigate();
   const toast = useToast();
 
   async function refresh() {
-    const data = await api<{ documents: Doc[]; retentionLabel?: string }>("/documents");
+    const data = await api<{ documents: Doc[]; retentionLabel?: string; keepsFiles?: boolean }>("/documents");
     setDocs(data.documents || []);
     if (data.retentionLabel) setRetentionLabel(data.retentionLabel);
+    setKeeps(!!data.keepsFiles);
   }
 
   useEffect(() => {
@@ -47,6 +50,18 @@ export default function DocumentsPage() {
     }
     return list;
   }, [docs, q, filter]);
+
+  async function remove(d: Doc) {
+    try {
+      await api(`/documents/${d.publicId}`, { method: "DELETE" });
+      setDocs((list) => (list || []).filter((x) => x.id !== d.id));
+      toast.push("Đã xóa tài liệu", "ok");
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "Không xóa được", "err");
+    } finally {
+      setRemoving(null);
+    }
+  }
 
   async function onFile(file: File) {
     setBusy(true);
@@ -108,9 +123,14 @@ export default function DocumentsPage() {
       <div className="page-head">
         <div>
           <h1 className="h1">Tài liệu</h1>
-          <span className="badge badge-warn" style={{ marginTop: 8 }}>
+          <span className={`badge ${keeps ? "badge-ok" : "badge-warn"}`} style={{ marginTop: 8 }}>
             {retentionLabel}
           </span>
+          {!keeps && (
+            <Link className="linkish tiny" to="/settings" style={{ marginLeft: 10 }}>
+              Lưu file lâu dài với gói Pro
+            </Link>
+          )}
         </div>
       </div>
 
@@ -192,6 +212,25 @@ export default function DocumentsPage() {
 
       {error && <div className="error" role="alert">{error}</div>}
 
+      {removing && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Xóa tài liệu" onMouseDown={(e) => e.target === e.currentTarget && setRemoving(null)}>
+          <div className="card card-pad modal">
+            <h3 className="h3">Xóa “{removing.title || removing.publicId}”?</h3>
+            <p className="muted" style={{ margin: "8px 0 16px", fontSize: 14 }}>
+              Xóa vĩnh viễn mọi phiên bản của tài liệu này, kể cả bản đã ký. Không khôi phục được.
+            </p>
+            <div className="toolbar" style={{ marginBottom: 0, justifyContent: "flex-end" }}>
+              <button type="button" className="btn btn-ghost" onClick={() => setRemoving(null)}>
+                Hủy
+              </button>
+              <button type="button" className="btn btn-danger" onClick={() => void remove(removing)}>
+                Xóa vĩnh viễn
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="card" style={{ marginTop: 16 }}>
         {docs === null ? (
           <div className="card-pad">
@@ -237,8 +276,11 @@ export default function DocumentsPage() {
                       <div>{d.retentionLabel || retentionLabel}</div>
                       <div>{formatRemaining(d.remainingSeconds)}</div>
                     </td>
-                    <td>
+                    <td className="doc-actions">
                       <Link to={`/d/${d.publicId}`}>Mở</Link>
+                      <button type="button" className="linkish doc-del" onClick={() => setRemoving(d)}>
+                        Xóa
+                      </button>
                     </td>
                   </tr>
                 ))}

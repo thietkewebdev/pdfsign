@@ -2,7 +2,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import Icon from "../components/Icon";
-import { formatVnd, PLANS } from "../plans";
+import { formatBytes, formatVnd, planLabel, PLANS } from "../plans";
 import { useToast } from "../toast";
 import "../admin.css";
 
@@ -76,7 +76,7 @@ type AAudit = {
 type Paged<K extends string, T> = { [k in K]: T[] } & { total: number; page: number; pageSize: number };
 
 // ---------- helpers ----------
-const planName = (id: string) => PLANS.find((p) => p.id === id)?.name || id;
+const planName = (id: string) => planLabel(id);
 const dt = (s?: string | null) => (s ? new Date(s).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" }) : "—");
 const d = (s?: string | null) => (s ? new Date(s).toLocaleDateString("vi-VN") : "—");
 const bytes = (b: number) => (b < 1048576 ? `${Math.round(b / 1024)} KB` : b < 1073741824 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1073741824).toFixed(2)} GB`);
@@ -84,6 +84,8 @@ const METHODS: Record<string, string> = { bank_transfer: "Chuyển khoản", cas
 const ALL_METHODS: Record<string, string> = { ...METHODS, sepay: "VietQR tự động" };
 const ACTIONS: Record<string, string> = {
   "user.plan": "Đổi gói",
+  "user.limits": "Đổi hạn mức riêng",
+  "maintenance.run": "Chạy tác vụ định kỳ",
   "user.disable": "Khóa tài khoản",
   "user.enable": "Mở khóa tài khoản",
   "user.role": "Đổi quyền",
@@ -453,7 +455,7 @@ function UsersTab({ initialStatus }: { initialStatus: string }) {
                       </span>
                     </div>
                   </td>
-                  <td>{u.plan === "free" ? `${u.trialFilesUsed} lượt thử` : `${u.quotaUsed} tháng này`}</td>
+                  <td>{u.quotaUsed} file tháng này</td>
                   <td>
                     {u.documents} / {u.signed}
                   </td>
@@ -487,10 +489,10 @@ function UsersTab({ initialStatus }: { initialStatus: string }) {
 function UserPanel({ user, onClose, onChanged }: { user: AUser; onClose: () => void; onChanged: () => void }) {
   const toast = useToast();
   const [u, setU] = useState(user);
-  const [plan, setPlan] = useState(user.plan === "free" ? "personal" : user.plan);
+  const [plan, setPlan] = useState("pro");
   const [period, setPeriod] = useState(user.planPeriod || "monthly");
   const [months, setMonths] = useState(user.planPeriod === "yearly" ? 12 : 1);
-  const [amount, setAmount] = useState(priceFor(user.plan === "free" ? "personal" : user.plan, user.planPeriod || "monthly", user.planPeriod === "yearly" ? 12 : 1));
+  const [amount, setAmount] = useState(priceFor("pro", user.planPeriod || "monthly", user.planPeriod === "yearly" ? 12 : 1));
   const [reference, setReference] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -569,6 +571,8 @@ function UserPanel({ user, onClose, onChanged }: { user: AUser; onClose: () => v
             <dd>{u.role === "ADMIN" ? "Quản trị viên" : "Người dùng"}</dd>
           </div>
         </dl>
+
+        <LimitsSection userId={u.id} />
 
         <form className="adm-section" onSubmit={pay}>
           <h3>Ghi nhận thanh toán, gia hạn gói</h3>
@@ -712,7 +716,7 @@ function UserPanel({ user, onClose, onChanged }: { user: AUser; onClose: () => v
           title="Chuyển về gói Miễn phí?"
           confirm="Chuyển về Miễn phí"
           danger
-          body={<p>Gói trả phí và ngày hết hạn bị bỏ ngay. Không hoàn tiền tự động.</p>}
+          body={<p>Gói trả phí và ngày hết hạn bị bỏ ngay, không hoàn tiền tự động. File khách đang lưu được giữ thêm 30 ngày rồi tự xóa (khách nhận email nhắc).</p>}
           onNo={() => setConfirm(null)}
           onYes={() => void run("Đã chuyển về gói Miễn phí", () => post("plan", { plan: "free", planPeriod: "monthly" }), { plan: "free", planExpiresAt: null })}
         />
@@ -921,6 +925,82 @@ function DocPanel({ doc, onClose }: { doc: ADoc; onClose: () => void }) {
   );
 }
 
+type Limits = {
+  customFileQuota: number | null;
+  customStorageMb: number | null;
+  filesPerMonth: number | null;
+  quotaUsed: number;
+  storageUsedBytes: number;
+  storageLimitBytes: number | null;
+  keepsFiles: boolean;
+  filesDeleteAfter: string | null;
+};
+
+/** Custom limits for customers who need more than Pro (sold by contact). */
+function LimitsSection({ userId }: { userId: string }) {
+  const toast = useToast();
+  const [l, setL] = useState<Limits | null>(null);
+  const [files, setFiles] = useState("");
+  const [gb, setGb] = useState("");
+  const [busy, setBusy] = useState(false);
+  const path = `/admin/users/${encodeURIComponent(userId)}/limits`;
+
+  const fill = (x: Limits) => {
+    setL(x);
+    setFiles(x.customFileQuota == null ? "" : String(x.customFileQuota));
+    setGb(x.customStorageMb == null ? "" : String(Math.round((x.customStorageMb / 1024) * 10) / 10));
+  };
+  useEffect(() => {
+    api<Limits>(path).then(fill).catch(() => setL(null));
+  }, [path]);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const body = {
+        fileQuota: files.trim() === "" ? null : Math.max(0, Math.round(Number(files))),
+        storageMb: gb.trim() === "" ? null : Math.max(0, Math.round(Number(gb.replace(",", ".")) * 1024)),
+      };
+      fill(await api<Limits>(path, { method: "POST", body: JSON.stringify(body) }));
+      toast.push("Đã lưu hạn mức riêng", "ok");
+    } catch (err) {
+      toast.push(err instanceof Error ? err.message : "Lỗi", "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="adm-section" onSubmit={save}>
+      <h3>Hạn mức</h3>
+      {l ? (
+        <p className="tiny">
+          Đang áp dụng: {l.filesPerMonth ?? "—"} file/tháng (đã ký {l.quotaUsed}),{" "}
+          {l.storageLimitBytes ? `lưu trữ ${formatBytes(l.storageUsedBytes)} / ${formatBytes(l.storageLimitBytes)}` : `${formatBytes(l.storageUsedBytes)} đang lưu, tự xóa sau 2 ngày`}
+          {l.filesDeleteAfter ? `. Gói đã hết hạn, file bị xóa ngày ${d(l.filesDeleteAfter)}` : ""}.
+        </p>
+      ) : (
+        <div className="skeleton" style={{ height: 18 }} />
+      )}
+      <div className="adm-form-grid">
+        <label>
+          File mỗi tháng (riêng)
+          <input className="input" type="number" min={0} value={files} onChange={(e) => setFiles(e.target.value)} placeholder="Theo gói" />
+        </label>
+        <label>
+          Dung lượng GB (riêng)
+          <input className="input" inputMode="decimal" value={gb} onChange={(e) => setGb(e.target.value)} placeholder="Theo gói" />
+        </label>
+      </div>
+      <p className="tiny">Để trống là dùng mặc định của gói. Dung lượng chỉ áp dụng khi khách đang ở gói trả phí.</p>
+      <button className="btn btn-ghost btn-sm" disabled={busy}>
+        Lưu hạn mức
+      </button>
+    </form>
+  );
+}
+
 // ---------- payments ----------
 function PaymentsTab() {
   const toast = useToast();
@@ -929,8 +1009,8 @@ function PaymentsTab() {
   const [page, setPage] = useState(1);
   const [adding, setAdding] = useState(false);
   const { data, error, reload } = useList<Paged<"payments", APay> & { sumVnd: number }>("/admin/payments", { q: query, page });
-  const [f, setF] = useState({ user: "", plan: "personal", planPeriod: "monthly", months: 1, method: "bank_transfer", reference: "", note: "" });
-  const [amount, setAmount] = useState(priceFor("personal", "monthly", 1));
+  const [f, setF] = useState({ user: "", plan: "pro", planPeriod: "monthly", months: 1, method: "bank_transfer", reference: "", note: "" });
+  const [amount, setAmount] = useState(priceFor("pro", "monthly", 1));
   useEffect(() => setAmount(priceFor(f.plan, f.planPeriod, f.months)), [f.plan, f.planPeriod, f.months]);
 
   async function submit(e: FormEvent) {
@@ -1114,13 +1194,13 @@ function BankAttention({ onResolved }: { onResolved: () => void }) {
   const toast = useToast();
   const { data, reload } = useList<{ transactions: BankTx[]; total: number }>("/admin/bank-transactions", { status: "attention" });
   const [open, setOpen] = useState<BankTx | null>(null);
-  const [f, setF] = useState({ user: "", plan: "personal", planPeriod: "monthly", months: 1, note: "" });
+  const [f, setF] = useState({ user: "", plan: "pro", planPeriod: "monthly", months: 1, note: "" });
   const [busy, setBusy] = useState(false);
   if (!data || data.total === 0) return null;
 
   function start(t: BankTx) {
     setOpen(t);
-    setF({ user: t.orderUserEmail || "", plan: "personal", planPeriod: "monthly", months: 1, note: "" });
+    setF({ user: t.orderUserEmail || "", plan: "pro", planPeriod: "monthly", months: 1, note: "" });
   }
 
   async function resolve(action: "assign" | "ignore") {

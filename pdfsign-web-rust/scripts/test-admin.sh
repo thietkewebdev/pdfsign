@@ -63,17 +63,17 @@ ok(s == 200 and lst["total"] == 1 and lst["users"][0]["email"] == u_email, "user
 uid = lst["users"][0]["id"]
 
 # Payments: first payment starts today, a second one on the same plan extends from the expiry.
-s, p1 = admin.call("POST", "/admin/payments", {"user": u_email, "plan": "personal", "planPeriod": "monthly", "months": 1, "amountVnd": 49000, "reference": "FT-TEST-1"})
-ok(s == 200 and p1["plan"] == "personal", f"payment recorded ({s} {p1})")
-s, p2 = admin.call("POST", "/admin/payments", {"user": uid, "plan": "personal", "planPeriod": "monthly", "months": 2, "amountVnd": 98000})
+s, p1 = admin.call("POST", "/admin/payments", {"user": u_email, "plan": "pro", "planPeriod": "monthly", "months": 1, "amountVnd": 100000, "reference": "FT-TEST-1"})
+ok(s == 200 and p1["plan"] == "pro", f"payment recorded ({s} {p1})")
+s, p2 = admin.call("POST", "/admin/payments", {"user": uid, "plan": "pro", "planPeriod": "monthly", "months": 2, "amountVnd": 200000})
 from datetime import datetime
 e1 = datetime.fromisoformat(p1["planExpiresAt"]); e2 = datetime.fromisoformat(p2["planExpiresAt"])
 ok(55 <= (e2 - e1).days <= 62, f"second payment extends from previous expiry ({(e2-e1).days} days)")
 ok(admin.call("POST", "/admin/payments", {"user": uid, "plan": "free", "planPeriod": "monthly", "months": 1, "amountVnd": 0})[0] == 400, "payment for free plan refused")
 s, q = user.call("GET", "/billing/quota")
-ok(q["plan"] == "personal" and q["monthlyFileQuota"] == 50, "user now on personal plan")
+ok(q["plan"] == "pro" and q["monthlyFileQuota"] == 100, "user now on Pro plan")
 s, pays = admin.call("GET", "/admin/payments?q=FT-TEST-1")
-ok(pays["total"] >= 1 and pays["sumVnd"] >= 49000, "payment searchable by reference")
+ok(pays["total"] >= 1 and pays["sumVnd"] >= 100000, "payment searchable by reference")
 
 # Lock: sessions die, login says locked; unlock restores.
 ok(admin.call("POST", f"/admin/users/{uid}/status", {"disabled": True, "reason": "test"})[0] == 200, "lock user")
