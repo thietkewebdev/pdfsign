@@ -172,6 +172,12 @@ export default function AuditPage({ owner }: { owner: boolean }) {
                     <th>Email</th>
                     <td>{s.email}</td>
                   </tr>
+                  {s.party && (
+                    <tr>
+                      <th>Ký cho</th>
+                      <td>{s.party}</td>
+                    </tr>
+                  )}
                   {(s.org || s.jobTitle) && (
                     <tr>
                       <th>Đại diện</th>

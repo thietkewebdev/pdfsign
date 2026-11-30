@@ -407,3 +407,14 @@
 .env-head > div:first-child { flex: 1 1 420px; min-width: 0; }
 .env-new .card > .h3:first-child { margin-bottom: 12px; }
 .env-detail .env-head .h1, .xm-hero .h2 { max-width: 40ch; }
+
+/* Party (Bên A, Bên B…) */
+.env-signer-fields { grid-template-columns: 150px 1fr 1fr auto; }
+.env-party { display: grid; gap: 6px; }
+.env-party select { font-weight: 600; color: var(--c, var(--ink)); }
+.env-party-help { margin: -6px 0 12px; }
+.env-party-tag { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 6px; background: #fff1f2; color: #be123c; font-size: 11.5px; font-weight: 700; vertical-align: 1px; }
+.sr-party { margin: -2px 0 10px; font-size: 14px; }
+.sr-party b { color: #be123c; }
+@media (max-width: 900px) { .env-signer-fields { grid-template-columns: 1fr 1fr; } .env-party { grid-column: 1 / -1; } }
+@media (max-width: 560px) { .env-signer-fields { grid-template-columns: 1fr; } }

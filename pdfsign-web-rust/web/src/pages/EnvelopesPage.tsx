@@ -14,6 +14,7 @@ import {
   SIGNER_COLORS,
   SIGNER_STATUS,
   vnd,
+  withParty,
   vnDate,
   vnDateTime,
 } from "../envelopes";
@@ -51,7 +52,7 @@ function exportCsv(list: Envelope[]) {
     vnDate(e.effectiveDate),
     vnDate(e.expiryDate),
     ENV_STATUS[e.status].label,
-    e.signers.map((s) => (s.org ? `${s.name} (${s.org})` : s.name)).join("; "),
+    e.signers.map((s) => withParty(s.org ? `${s.name} (${s.org})` : s.name, s.party)).join("; "),
     vnDate(e.createdAt),
     vnDate(e.completedAt),
     e.verifyCode,
@@ -189,7 +190,7 @@ function EnvelopeRow({ env }: { env: Envelope }) {
             key={s.id}
             className={`env-dot is-${s.status}`}
             style={{ ["--c" as string]: SIGNER_COLORS[(s.order - 1) % SIGNER_COLORS.length] }}
-            title={`${s.name}${s.org ? ` (${s.org})` : ""}: ${SIGNER_STATUS[s.status]}`}
+            title={`${withParty(s.name, s.party)}${s.org ? ` (${s.org})` : ""}: ${SIGNER_STATUS[s.status]}`}
           >
             {s.status === "signed" ? <Icon name="check" size={12} /> : s.order}
           </span>
@@ -256,7 +257,7 @@ function EnvelopeDetail({ id }: { id: string }) {
             page: b.page,
             rect: b.rectPct,
             color: SIGNER_COLORS[(s.order - 1) % SIGNER_COLORS.length],
-            label: s.name,
+            label: withParty(s.name, s.party),
           })),
       ),
     [env, fileIdx],
@@ -398,7 +399,10 @@ function EnvelopeDetail({ id }: { id: string }) {
                     <span className="env-step">{s.status === "signed" ? <Icon name="check" size={14} /> : s.order}</span>
                     <div className="env-step-body">
                       <div className="env-step-top">
-                        <strong>{s.name}</strong>
+                        <strong>
+                          {s.party && <span className="env-party-tag">{s.party}</span>}
+                          {s.name}
+                        </strong>
                         <span className={`env-chip is-${s.status}`}>{SIGNER_STATUS[s.status]}</span>
                       </div>
                       {(s.org || s.jobTitle) && (

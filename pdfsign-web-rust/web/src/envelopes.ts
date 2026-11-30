@@ -20,6 +20,27 @@ export const DOC_TYPES: { id: DocType; label: string; prefix: string }[] = [
   { id: "khac", label: "Văn bản khác", prefix: "VB" },
 ];
 
+/** Party names offered for each document type; the first ones are the defaults, in order. */
+export function partiesFor(t: DocType): { defaults: string[]; more: string[] } {
+  switch (t) {
+    case "bao_gia":
+      return { defaults: ["Bên báo giá", "Bên mua"], more: ["Bên A", "Bên B"] };
+    case "bb_ban_giao":
+      return { defaults: ["Bên giao", "Bên nhận"], more: ["Bên A", "Bên B", "Bên C"] };
+    case "bb_lam_viec":
+    case "khac":
+      return { defaults: ["Bên A", "Bên B", "Bên C", "Bên D"], more: ["Người lập", "Người làm chứng"] };
+    case "bb_nghiem_thu":
+    case "bb_thanh_ly":
+      return { defaults: ["Bên A", "Bên B", "Bên C", "Bên D"], more: ["Bên giao", "Bên nhận"] };
+    default:
+      return { defaults: ["Bên A", "Bên B", "Bên C", "Bên D"], more: ["Bên mua", "Bên bán", "Bên thuê", "Bên cho thuê"] };
+  }
+}
+
+/** "Bên A: Nguyễn Văn An", or just the name. */
+export const withParty = (name: string, party?: string | null) => (party ? `${party}: ${name}` : name);
+
 /** Contracts and appendices carry a value and an expiry date. */
 export const isContract = (t: DocType) => t === "hop_dong" || t === "phu_luc";
 
@@ -50,6 +71,7 @@ export type Signer = {
   org?: string | null;
   taxCode?: string | null;
   jobTitle?: string | null;
+  party?: string | null;
   boxes: Box[];
   cert?: { cn?: string | null; org?: string | null; issuer?: string | null; serial?: string | null } | null;
 };

@@ -3,11 +3,12 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError, Doc, uploadPdf, type User } from "../api";
 import Icon from "../components/Icon";
 import PdfPages, { clampRect, PageBox, Rect } from "../components/PdfPages";
-import { Box, DOC_TYPES, DocType, Envelope, isContract, METHOD_LABEL, SIGN_BASE, SIGNER_COLORS, SignMethod, vnd } from "../envelopes";
+import { Box, DOC_TYPES, DocType, Envelope, isContract, METHOD_LABEL, partiesFor, SIGN_BASE, SIGNER_COLORS, SignMethod, vnd, withParty } from "../envelopes";
 import { useToast } from "../toast";
 import "../envelopes.css";
 
-type Draft = { key: string; name: string; email: string; method: SignMethod; org: string; taxCode: string; jobTitle: string; forOrg: boolean; boxes: Box[] };
+/** party: undefined = not chosen yet (filled with a default on the signers step), "" = no party. */
+type Draft = { key: string; name: string; email: string; method: SignMethod; org: string; taxCode: string; jobTitle: string; forOrg: boolean; party?: string; boxes: Box[] };
 type Cc = { key: string; name: string; email: string };
 type PickedFile = { publicId: string; title: string };
 type Step = 1 | 2 | 3 | 4 | 5;
@@ -35,6 +36,48 @@ const newSigner = (p: Partial<Draft> = {}): Draft => ({
   boxes: [],
   ...p,
 });
+/** The first default party of this document type that nobody has yet. */
+function nextParty(t: DocType, taken: (string | undefined)[]): string {
+  const { defaults } = partiesFor(t);
+  return defaults.find((p) => !taken.includes(p)) ?? "";
+}
+
+function PartyPicker({ value, docType, onChange, n }: { value: string; docType: DocType; onChange: (v: string) => void; n: number }) {
+  const { defaults, more } = partiesFor(docType);
+  const known = [...defaults, ...more];
+  const custom = value !== "" && !known.includes(value);
+  return (
+    <div className="env-party">
+      <select
+        className="input"
+        aria-label={`Người ký ${n} ký cho bên nào`}
+        value={custom ? "__custom" : value}
+        onChange={(e) => onChange(e.target.value === "__custom" ? "Bên " : e.target.value)}
+      >
+        <optgroup label="Thường dùng">
+          {defaults.map((p) => (
+            <option key={p} value={p}>
+              {p}
+            </option>
+          ))}
+        </optgroup>
+        <optgroup label="Khác">
+          {more.map((p) => (
+            <option key={p} value={p}>
+              {p}
+            </option>
+          ))}
+          <option value="__custom">Tự nhập tên bên…</option>
+          <option value="">Không ghi bên</option>
+        </optgroup>
+      </select>
+      {custom && (
+        <input className="input" aria-label="Tên bên" maxLength={40} autoFocus value={value} onChange={(e) => onChange(e.target.value)} placeholder="VD: Bên đặt hàng" />
+      )}
+    </div>
+  );
+}
+
 const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim());
 const taxOk = (t: string) => /^(\d{10}|\d{12}|\d{10}-\d{3})$/.test(t.trim());
 
@@ -152,6 +195,16 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
   const fileHasBox = files.map((_, i) => signers.some((s) => s.boxes.some((b) => (b.doc ?? 0) === i)));
   const step4Ok = signers.every((s) => s.boxes.length > 0) && fileHasBox.every(Boolean);
 
+  /** Give everyone without a party the next default one (Bên A, Bên B…). */
+  function goSigners() {
+    setSigners((ss) => {
+      const out: Draft[] = [];
+      for (const s of ss) out.push(s.party === undefined ? { ...s, party: nextParty(docType, out.map((x) => x.party)) } : s);
+      return out;
+    });
+    setStep(3);
+  }
+
   function goPlace() {
     // Start everyone with one box near the bottom of the last page of every file.
     setSigners((ss) =>
@@ -181,7 +234,7 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
         page: b.page,
         rect: b.rectPct,
         color: color(i),
-        label: s.name || `Người ký ${i + 1}`,
+        label: withParty(s.name || `Người ký ${i + 1}`, s.party),
         editable: true,
       })),
   );
@@ -239,6 +292,7 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
             org: s.forOrg ? s.org.trim() : undefined,
             taxCode: s.forOrg ? s.taxCode.trim() || undefined : undefined,
             jobTitle: s.jobTitle.trim() || undefined,
+            party: s.party?.trim() || undefined,
             boxes: s.boxes,
           })),
         }),
@@ -265,7 +319,7 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
       <ol className="env-stepper">
         {STEPS.map((s) => (
           <li key={s.n} className={step === s.n ? "is-on" : step > s.n ? "is-done" : ""}>
-            <button type="button" disabled={!canGo(s.n)} onClick={() => (s.n === 4 ? goPlace() : setStep(s.n))}>
+            <button type="button" disabled={!canGo(s.n)} onClick={() => (s.n === 4 ? goPlace() : s.n === 3 ? goSigners() : setStep(s.n))}>
               <span>{step > s.n ? <Icon name="check" size={13} /> : s.n}</span>
               {s.label}
             </button>
@@ -443,7 +497,7 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
             <button type="button" className="btn btn-ghost" onClick={() => setStep(1)}>
               Quay lại
             </button>
-            <button type="button" className="btn btn-primary" disabled={!step2Ok} onClick={() => setStep(3)}>
+            <button type="button" className="btn btn-primary" disabled={!step2Ok} onClick={goSigners}>
               Tiếp: người ký
             </button>
           </div>
@@ -453,11 +507,13 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
       {step === 3 && (
         <section className="card card-pad">
           <h2 className="h3">Người ký, ký lần lượt theo thứ tự</h2>
+          <p className="tiny env-party-help">Chọn mỗi người ký cho bên nào. Thứ tự ký không cần theo thứ tự bên, VD Bên B ký trước rồi Bên A ký sau.</p>
           <ul className="env-signers">
             {signers.map((s, i) => (
               <li key={s.key} style={{ ["--c" as string]: color(i) }}>
                 <span className="env-step">{i + 1}</span>
                 <div className="env-signer-fields">
+                  <PartyPicker n={i + 1} docType={docType} value={s.party ?? ""} onChange={(v) => update(s.key, { party: v })} />
                   <input className="input" aria-label={`Họ tên người ký ${i + 1}`} placeholder="Họ tên người ký" value={s.name} onChange={(e) => update(s.key, { name: e.target.value })} />
                   <input className="input" aria-label={`Email người ký ${i + 1}`} type="email" placeholder="email@congty.vn" value={s.email} onChange={(e) => update(s.key, { email: e.target.value })} />
                   <div className="seg env-method" role="group" aria-label="Cách ký">
@@ -496,11 +552,11 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
             ))}
           </ul>
           <div className="toolbar">
-            <button type="button" className="btn btn-ghost btn-sm" disabled={signers.length >= 10} onClick={() => setSigners((ss) => [...ss, newSigner()])}>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={signers.length >= 10} onClick={() => setSigners((ss) => [...ss, newSigner({ party: nextParty(docType, ss.map((x) => x.party)) })])}>
               + Thêm người ký
             </button>
             {!signers.some((s) => s.email.trim().toLowerCase() === user.email.toLowerCase()) && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSigners((ss) => [...ss.filter((x) => x.name || x.email), newSigner({ name: user.name || "", email: user.email, method: "digital" })])}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSigners((ss) => [...ss.filter((x) => x.name || x.email), newSigner({ name: user.name || "", email: user.email, method: "digital", party: nextParty(docType, ss.filter((x) => x.name || x.email).map((x) => x.party)) })])}>
                 + Thêm tôi
               </button>
             )}
@@ -548,7 +604,7 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
                     <button type="button" className={active === s.key ? "on" : ""} style={{ ["--c" as string]: color(i) }} onClick={() => setActive(s.key)}>
                       <span className="env-step">{i + 1}</span>
                       <span className="env-pick-name">
-                        {s.name}
+                        {withParty(s.name, s.party)}
                         <small>
                           {here ? `${here} ô ở file này` : "Chưa có ô ở file này"}, {s.method === "digital" ? "USB Token" : "OTP"}
                         </small>
@@ -640,7 +696,7 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
               <li key={s.key} style={{ ["--c" as string]: color(i) }}>
                 <span className="env-step">{i + 1}</span>
                 <div>
-                  <strong>{s.name}</strong> <span className="muted">{s.email}</span>
+                  <strong>{withParty(s.name, s.party)}</strong> <span className="muted">{s.email}</span>
                   {s.forOrg && (
                     <div className="tiny">
                       {[s.jobTitle, s.org, s.taxCode && `MST ${s.taxCode}`].filter(Boolean).join(", ")}

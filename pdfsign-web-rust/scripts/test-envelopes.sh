@@ -136,9 +136,9 @@ body = {"documentIds": [doc, doc2], "title": "Hợp đồng dịch vụ 2026", "
         "effectiveDate": datetime.date.today().isoformat(), "expiryDate": expiry,
         "cc": [{"name": "Kế toán", "email": cc_email}],
         "signers": [
-            {"name": "Nguyễn Văn A", "email": a_email, "method": "electronic", "org": "Công ty An Phát", "jobTitle": "Giám đốc",
+            {"name": "Nguyễn Văn A", "email": a_email, "method": "electronic", "org": "Công ty An Phát", "jobTitle": "Giám đốc", "party": "Bên A",
              "boxes": [box(x=0.06), box(page=1, x=0.6, y=0.9), box(x=0.06, doc=1)]},
-            {"name": "Trần Thị B", "email": b_email, "method": "digital", "org": "Công ty Bình Minh", "taxCode": MST_B, "jobTitle": "Giám đốc",
+            {"name": "Trần Thị B", "email": b_email, "method": "digital", "org": "Công ty Bình Minh", "taxCode": MST_B, "jobTitle": "Giám đốc", "party": "Bên B",
              "boxes": [box(x=0.6), box(x=0.6, doc=1)]},
         ]}
 ok(sender.call("POST", "/envelopes", {**body, "signers": [{**body["signers"][0], "email": "bad"}]})[0] == 400, "invalid email refused")
@@ -153,6 +153,7 @@ ok(env["docNumber"] == f"HĐ-{year}-0001" and env["docTypeLabel"] == "Hợp đ�
 ok(len(code) == 8 and env["verifyUrl"].endswith("/xm/" + code), "verification code and link")
 ok(len(env["documents"]) == 2 and all(d["stamped"] and d["version"] == 2 for d in env["documents"]), "both files stamped before signing (v2)")
 ok(len(env["signers"]) == 2 and env["cc"][0]["email"] == cc_email, "copy recipient kept apart from signers")
+ok([x["party"] for x in env["signers"]] == ["Bên A", "Bên B"], "parties stored (Bên A, Bên B)")
 ok(env["valueVnd"] == 25000000 and env["expiryDate"] == expiry and env["counterparty"] == "Công ty Bình Minh", "contract details stored")
 
 inv = mails(a_email, "envelope_invite")
@@ -165,6 +166,7 @@ anon = Client()
 ok(anon.call("GET", "/sign/" + ta[:-1] + ("0" if ta[-1] != "0" else "1"))[0] == 404, "tampered link → 404")
 s, v = anon.call("GET", f"/sign/{ta}")
 ok(s == 200 and v["me"]["myTurn"] and v["me"]["method"] == "electronic" and len(v["signers"]) == 2, "A opens the link: their turn, electronic")
+ok(v["me"]["party"] == "Bên A" and v["signers"][1]["party"] == "Bên B", "signing page shows each party")
 ok(len(v["documents"]) == 2 and v["me"]["docsToSign"] == [0, 1] and v["envelope"]["docNumber"] == f"HĐ-{year}-0001", "A sees both files and the number")
 s, f = anon.call("GET", f"/sign/{ta}/file")
 ok(s == 200 and f[:5] == b"%PDF-" and code.encode() in f, "A reads file 1 with the verification stamp")
@@ -230,6 +232,7 @@ for who in (a_email, b_email, sender_email, cc_email):
 pub = Client()
 s, x = pub.call("GET", f"/xm/{code.lower()}")
 ok(s == 200 and x["status"] == "completed" and x["docNumber"] == f"HĐ-{year}-0001" and len(x["documents"]) == 2, "verify page shows the document")
+ok([sg["party"] for sg in x["signers"]] == ["Bên A", "Bên B"], "verify page shows parties")
 ok(all("***" in sg["email"] for sg in x["signers"]) and x["signers"][1]["org"] == "Công ty Bình Minh", "verify page masks emails, shows organisations")
 ok(pub.call("GET", "/xm/ZZZZZZZZ")[0] == 404, "unknown code → 404")
 s, c = pub.multipart(f"/xm/{code}/check", {"file": finals[1]})

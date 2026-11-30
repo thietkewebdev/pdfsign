@@ -123,6 +123,7 @@ struct SignerRow {
     org: Option<String>,
     tax_code: Option<String>,
     job_title: Option<String>,
+    party: Option<String>,
 }
 
 #[derive(FromRow, Clone)]
@@ -136,7 +137,7 @@ struct DocRow {
 }
 
 const ENV_COLS: &str = "id, user_id, document_id, title, message, status, current_order, original_sha256, final_sha256, expires_at, completed_at, created_at, doc_type, doc_number, counterparty, value_vnd, effective_date, expiry_date, parent_id, verify_code";
-const SIGNER_COLS: &str = "id, envelope_id, order_index, name, email, method, boxes_json, status, link_nonce, invited_at, viewed_at, signed_at, declined_at, decline_reason, reminder_count, otp_hash, otp_expires_at, otp_attempts, otp_sent_count, otp_last_sent_at, otp_verified_at, sign_ip, sign_user_agent, cert_json, org, tax_code, job_title";
+const SIGNER_COLS: &str = "id, envelope_id, order_index, name, email, method, boxes_json, status, link_nonce, invited_at, viewed_at, signed_at, declined_at, decline_reason, reminder_count, otp_hash, otp_expires_at, otp_attempts, otp_sent_count, otp_last_sent_at, otp_verified_at, sign_ip, sign_user_agent, cert_json, org, tax_code, job_title, party";
 
 fn ts(t: Option<DateTime<Utc>>) -> Value {
     t.map(|t| json!(t.to_rfc3339())).unwrap_or(Value::Null)
@@ -497,6 +498,8 @@ pub struct SignerInput {
     pub org: Option<String>,
     pub tax_code: Option<String>,
     pub job_title: Option<String>,
+    /// "Bên A", "Bên B", "Bên giao"…
+    pub party: Option<String>,
     #[serde(default)]
     pub boxes: Vec<Value>,
 }
@@ -587,6 +590,7 @@ struct NewSigner {
     org: Option<String>,
     tax_code: Option<String>,
     job_title: Option<String>,
+    party: Option<String>,
     boxes: Vec<Value>,
 }
 
@@ -694,6 +698,7 @@ pub async fn create(
             org: clean(&s.org, 200),
             tax_code: normalize_tax(s.tax_code.as_deref().unwrap_or(""))?,
             job_title: clean(&s.job_title, 120),
+            party: clean(&s.party, 40),
             boxes,
         });
     }
@@ -860,7 +865,7 @@ pub async fn create(
     }
     for (i, s) in signers.iter().enumerate() {
         sqlx::query(
-            "INSERT INTO envelope_signers (id, envelope_id, order_index, name, email, method, boxes_json, link_nonce, org, tax_code, job_title) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+            "INSERT INTO envelope_signers (id, envelope_id, order_index, name, email, method, boxes_json, link_nonce, org, tax_code, job_title, party) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
         )
         .bind(generate_id("sgn_"))
         .bind(&env_id)
@@ -873,6 +878,7 @@ pub async fn create(
         .bind(&s.org)
         .bind(&s.tax_code)
         .bind(&s.job_title)
+        .bind(&s.party)
         .execute(&mut *tx)
         .await?;
     }
@@ -937,6 +943,7 @@ fn signer_public(s: &SignerRow) -> Value {
         "org": s.org,
         "taxCode": s.tax_code,
         "jobTitle": s.job_title,
+        "party": s.party,
         "invitedAt": ts(s.invited_at),
         "viewedAt": ts(s.viewed_at),
         "signedAt": ts(s.signed_at),
@@ -1068,8 +1075,9 @@ pub async fn list(
     .await?;
     let mut out = Vec::with_capacity(rows.len());
     for env in &rows {
-        let signers: Vec<(i32, String, String, String, Option<String>)> = sqlx::query_as(
-            "SELECT order_index, name, method, status, org FROM envelope_signers WHERE envelope_id = $1 AND method <> 'cc' ORDER BY order_index",
+        type Brief = (i32, String, String, String, Option<String>, Option<String>);
+        let signers: Vec<Brief> = sqlx::query_as(
+            "SELECT order_index, name, method, status, org, party FROM envelope_signers WHERE envelope_id = $1 AND method <> 'cc' ORDER BY order_index",
         )
         .bind(&env.id)
         .fetch_all(&state.db)
@@ -1084,7 +1092,7 @@ pub async fn list(
         v["signers"] = Value::Array(
             signers
                 .iter()
-                .map(|s| json!({ "id": format!("{}-{}", env.id, s.0), "order": s.0, "name": s.1, "method": s.2, "status": s.3, "org": s.4 }))
+                .map(|s| json!({ "id": format!("{}-{}", env.id, s.0), "order": s.0, "name": s.1, "method": s.2, "status": s.3, "org": s.4, "party": s.5 }))
                 .collect(),
         );
         out.push(v);
@@ -1328,14 +1336,14 @@ pub async fn sign_view(
         "me": {
             "name": me.name, "email": me.email, "method": me.method, "status": me.status,
             "order": me.order_index, "myTurn": my_turn, "isCc": is_cc(&me),
-            "org": me.org, "taxCode": me.tax_code, "jobTitle": me.job_title,
+            "org": me.org, "taxCode": me.tax_code, "jobTitle": me.job_title, "party": me.party,
             "boxes": serde_json::from_str::<Value>(&me.boxes_json).unwrap_or(Value::Array(vec![])),
             "docsToSign": to_sign, "docsSigned": done,
             "otpVerified": otp_fresh(&me),
             "signedAt": ts(me.signed_at),
         },
         "signers": signers.iter().filter(|s| !is_cc(s)).map(|s| json!({
-            "order": s.order_index, "name": s.name, "org": s.org, "method": s.method, "status": s.status,
+            "order": s.order_index, "name": s.name, "org": s.org, "party": s.party, "method": s.method, "status": s.status,
             "signedAt": ts(s.signed_at), "isMe": s.id == me.id,
         })).collect::<Vec<_>>(),
     })))
@@ -1514,11 +1522,16 @@ fn decode_png(data_url: &str) -> AppResult<Vec<u8>> {
 }
 
 fn org_line(s: &SignerRow) -> Option<String> {
-    match (s.job_title.as_deref(), s.org.as_deref()) {
+    let role = match (s.job_title.as_deref(), s.org.as_deref()) {
         (Some(t), Some(o)) => Some(format!("{t}, {o}")),
         (None, Some(o)) => Some(o.to_string()),
         (Some(t), None) => Some(t.to_string()),
         _ => None,
+    };
+    match (s.party.as_deref(), role) {
+        (Some(p), Some(r)) => Some(format!("{p}: {r}")),
+        (Some(p), None) => Some(format!("Đại diện {p}")),
+        (None, r) => r,
     }
 }
 
@@ -1955,7 +1968,7 @@ pub async fn verify_view(State(state): State<AppState>, Path(code): Path<String>
         "documents": docs.iter().map(|d| json!({ "position": d.position, "title": d.title,
             "originalSha256": d.original_sha256, "finalSha256": d.final_sha256 })).collect::<Vec<_>>(),
         "signers": signers.iter().filter(|s| !is_cc(s)).map(|s| json!({
-            "order": s.order_index, "name": s.name, "org": s.org, "taxCode": s.tax_code, "method": s.method,
+            "order": s.order_index, "name": s.name, "org": s.org, "taxCode": s.tax_code, "party": s.party, "method": s.method,
             "status": s.status, "signedAt": ts(s.signed_at),
             "email": mask_email(&s.email),
         })).collect::<Vec<_>>(),

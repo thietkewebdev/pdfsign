@@ -18,7 +18,7 @@ type Info = {
   expiryDate?: string | null;
   sender: { name: string; logoUrl?: string | null };
   documents: { position: number; title?: string | null; originalSha256?: string | null; finalSha256?: string | null }[];
-  signers: { order: number; name: string; org?: string | null; taxCode?: string | null; method: SignMethod; status: string; signedAt?: string | null; email: string }[];
+  signers: { order: number; name: string; party?: string | null; org?: string | null; taxCode?: string | null; method: SignMethod; status: string; signedAt?: string | null; email: string }[];
   parent?: { docNumber?: string | null; title: string; docTypeLabel: string } | null;
   related: { docNumber?: string | null; title: string; docTypeLabel: string; status: EnvStatus }[];
 };
@@ -120,7 +120,10 @@ export default function VerifyDocPage() {
                   <li key={s.order} className={`is-${s.status}`}>
                     <span className="xm-signer-mark">{s.status === "signed" ? <Icon name="check" size={13} /> : s.order}</span>
                     <div>
-                      <strong>{s.name}</strong>
+                      <strong>
+                        {s.party && <span className="env-party-tag">{s.party}</span>}
+                        {s.name}
+                      </strong>
                       {s.org && (
                         <span className="xm-org">
                           {s.org}

@@ -34,13 +34,14 @@ type View = {
     isCc: boolean;
     org?: string | null;
     jobTitle?: string | null;
+    party?: string | null;
     boxes: Box[];
     docsToSign: number[];
     docsSigned: number[];
     otpVerified: boolean;
     signedAt?: string | null;
   };
-  signers: { order: number; name: string; org?: string | null; method: SignMethod; status: SignerStatus; signedAt?: string | null; isMe: boolean }[];
+  signers: { order: number; name: string; org?: string | null; party?: string | null; method: SignMethod; status: SignerStatus; signedAt?: string | null; isMe: boolean }[];
 };
 
 export default function SignRequestPage() {
@@ -130,6 +131,11 @@ export default function SignRequestPage() {
               {env.sender.email && env.sender.email !== env.sender.name ? ` (${env.sender.email})` : ""} gửi cho {me.name}
               {me.org ? ` (${[me.jobTitle, me.org].filter(Boolean).join(", ")})` : ""}
             </p>
+            {me.party && !me.isCc && (
+              <p className="sr-party">
+                Bạn ký với tư cách <b>{me.party}</b>
+              </p>
+            )}
             {view.documents.length > 1 && (
               <p className="tiny sr-files-note">
                 Gồm {view.documents.length} file{me.docsToSign.length && !me.isCc ? `, bạn ký ${me.docsToSign.length} file` : ""}.
@@ -147,6 +153,7 @@ export default function SignRequestPage() {
                   <span>
                     {s.name}
                     {s.isMe ? " (bạn)" : ""}
+                    {s.party && <small>{s.party}</small>}
                     {s.org && <small>{s.org}</small>}
                     <small>{s.status === "signed" ? `Đã ký ${vnDateTime(s.signedAt)}` : s.status === "pending" ? "Đang chờ ký" : s.status === "declined" ? "Đã từ chối" : "Chờ đến lượt"}</small>
                   </span>
