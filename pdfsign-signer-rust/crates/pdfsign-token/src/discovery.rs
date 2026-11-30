@@ -529,7 +529,10 @@ mod tests {
         assert!(is_vendor_dir("FastCA Token Manager"));
         assert!(matches_heuristic("FastCA_P11.dll"));
         assert!(matches_heuristic("fca_v1.dll"));
-        assert_eq!(vendor_for(Path::new(r"C:\Windows\System32\fca_v1.dll")).as_deref(), Some("FastCA"));
+        assert_eq!(
+            vendor_for(Path::new(r"C:\Windows\System32\fca_v1.dll")).as_deref(),
+            Some("FastCA")
+        );
     }
 
     #[test]
