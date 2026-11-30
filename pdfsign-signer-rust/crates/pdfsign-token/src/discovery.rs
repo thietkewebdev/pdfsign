@@ -34,9 +34,10 @@ pub const DLL_PATTERNS: &[&str] = &[
     "easyca",
     "bkav",
     "etoken",
-    // FastCA (Feitian ePass2003-based token, CSP "FastCA CSP 1.0").
+    // FastCA (Feitian ePass2003Auto, CSP "FastCA CSP 1.0"): PKCS#11 is System32\fca_v1.dll.
     "fastca",
     "fast-ca",
+    "fca_v",
     // Feitian / Watchdata / G+D / OpenSC / Thales / Atos / A.E.T. / Gemalto / CA2 / SAVIS /
     // SoftDreams / WinCA / NewCA / K-Sign middleware names.
     "ngp11",
@@ -130,6 +131,11 @@ pub struct KnownModule {
 }
 
 pub const KNOWN_WINDOWS: &[KnownModule] = &[
+    KnownModule {
+        vendor: "FastCA",
+        path: r"C:\Windows\System32\fca_v1.dll",
+        verified: true,
+    },
     KnownModule {
         vendor: "SafeNet/Thales eToken",
         path: r"C:\Windows\System32\eTPKCS11.dll",
@@ -361,6 +367,7 @@ pub fn vendor_for(path: &Path) -> Option<String> {
         ("softdreams", "EasyCA (SoftDreams)"),
         ("smartsign", "SmartSign (VNPT-SmartCA)"),
         ("misa", "MISA-CA"),
+        ("fca_v", "FastCA"),
         ("fastca", "FastCA"),
         ("fast-ca", "FastCA"),
         ("fast ca", "FastCA"),
@@ -521,6 +528,8 @@ mod tests {
         assert!(is_vendor_dir("Viettel-CA Token Manager"));
         assert!(is_vendor_dir("FastCA Token Manager"));
         assert!(matches_heuristic("FastCA_P11.dll"));
+        assert!(matches_heuristic("fca_v1.dll"));
+        assert_eq!(vendor_for(Path::new(r"C:\Windows\System32\fca_v1.dll")).as_deref(), Some("FastCA"));
     }
 
     #[test]
