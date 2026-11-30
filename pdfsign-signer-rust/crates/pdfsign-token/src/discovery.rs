@@ -34,6 +34,9 @@ pub const DLL_PATTERNS: &[&str] = &[
     "easyca",
     "bkav",
     "etoken",
+    // FastCA (Feitian ePass2003-based token, CSP "FastCA CSP 1.0").
+    "fastca",
+    "fast-ca",
     // Feitian / Watchdata / G+D / OpenSC / Thales / Atos / A.E.T. / Gemalto / CA2 / SAVIS /
     // SoftDreams / WinCA / NewCA / K-Sign middleware names.
     "ngp11",
@@ -83,6 +86,9 @@ pub const VENDOR_DIR_MARKERS: &[&str] = &[
     "bkav",
     "easyca",
     "easysign",
+    "fastca",
+    "fast-ca",
+    "fast ca",
     "feitian",
     "watchdata",
     "gemalto",
@@ -355,6 +361,9 @@ pub fn vendor_for(path: &Path) -> Option<String> {
         ("softdreams", "EasyCA (SoftDreams)"),
         ("smartsign", "SmartSign (VNPT-SmartCA)"),
         ("misa", "MISA-CA"),
+        ("fastca", "FastCA"),
+        ("fast-ca", "FastCA"),
+        ("fast ca", "FastCA"),
         ("efy", "EFY-CA"),
         ("trustca", "TrustCA (SAVIS)"),
         ("savis", "TrustCA (SAVIS)"),
@@ -510,6 +519,8 @@ mod tests {
         assert!(matches_heuristic("BkavCA.dll"));
         assert!(!matches_heuristic("kernel32.dll"));
         assert!(is_vendor_dir("Viettel-CA Token Manager"));
+        assert!(is_vendor_dir("FastCA Token Manager"));
+        assert!(matches_heuristic("FastCA_P11.dll"));
     }
 
     #[test]
