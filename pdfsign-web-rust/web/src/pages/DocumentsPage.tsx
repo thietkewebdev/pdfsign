@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, Doc, documentStatusLabel, formatRemaining, uploadPdf } from "../api";
 import { useToast } from "../toast";
@@ -19,42 +19,45 @@ export default function DocumentsPage() {
   const nav = useNavigate();
   const toast = useToast();
 
-  async function refresh() {
-    const data = await api<{ documents: Doc[]; retentionLabel?: string; keepsFiles?: boolean }>("/documents");
-    setDocs(data.documents || []);
+  const PAGE = 50;
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [more, setMore] = useState(false);
+  const [term, setTerm] = useState("");
+  const seq = useRef(0);
+
+  // Search and date filter run on the server; the list loads 50 at a time.
+  async function load(offset: number) {
+    const mine = ++seq.current;
+    const p = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
+    if (term) p.set("q", term);
+    if (filter !== "all") p.set("since", filter);
+    const data = await api<{ documents: Doc[]; total: number; hasMore: boolean; retentionLabel?: string; keepsFiles?: boolean }>(`/documents?${p}`);
+    if (mine !== seq.current) return;
+    setDocs((list) => (offset ? [...(list || []), ...data.documents] : data.documents || []));
+    setTotal(data.total);
+    setHasMore(data.hasMore);
     if (data.retentionLabel) setRetentionLabel(data.retentionLabel);
     setKeeps(!!data.keepsFiles);
   }
 
   useEffect(() => {
-    refresh().catch((e) => setError(e.message));
-  }, []);
+    const t = setTimeout(() => setTerm(q.trim()), 300);
+    return () => clearTimeout(t);
+  }, [q]);
 
-  const filtered = useMemo(() => {
-    let list = docs || [];
-    const qq = q.trim().toLowerCase();
-    if (qq) {
-      list = list.filter(
-        (d) =>
-          (d.title || "").toLowerCase().includes(qq) ||
-          d.publicId.toLowerCase().includes(qq),
-      );
-    }
-    if (filter === "today" || filter === "week") {
-      const now = Date.now();
-      const ms = filter === "today" ? 86400000 : 7 * 86400000;
-      list = list.filter((d) => {
-        if (!d.createdAt) return false;
-        return now - new Date(d.createdAt).getTime() <= ms;
-      });
-    }
-    return list;
-  }, [docs, q, filter]);
+  useEffect(() => {
+    load(0).catch((e) => setError(e.message));
+  }, [term, filter]);
+
+  const filtered = docs || [];
+  const searching = !!term || filter !== "all";
 
   async function remove(d: Doc) {
     try {
       await api(`/documents/${d.publicId}`, { method: "DELETE" });
       setDocs((list) => (list || []).filter((x) => x.id !== d.id));
+      setTotal((n) => Math.max(0, n - 1));
       toast.push("Đã xóa tài liệu", "ok");
     } catch (e) {
       toast.push(e instanceof Error ? e.message : "Không xóa được", "err");
@@ -141,7 +144,7 @@ export default function DocumentsPage() {
         <div className="search">
           <input
             type="search"
-            placeholder="Tìm kiếm"
+            placeholder="Tìm theo tên tài liệu"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             aria-label="Tìm kiếm"
@@ -240,7 +243,7 @@ export default function DocumentsPage() {
           </div>
         ) : filtered.length === 0 ? (
           <div className="empty">
-            <strong>{docs.length === 0 ? "Chưa có tài liệu" : "Không có kết quả"}</strong>
+            <strong>{searching ? "Không có tài liệu nào khớp" : "Chưa có tài liệu"}</strong>
           </div>
         ) : (
           <div className="table-wrap">
@@ -289,6 +292,26 @@ export default function DocumentsPage() {
                 ))}
               </tbody>
             </table>
+            <div className="list-more">
+              <span className="muted">
+                Đang hiện {filtered.length} / {total} tài liệu
+              </span>
+              {hasMore && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={more}
+                  onClick={() => {
+                    setMore(true);
+                    load(filtered.length)
+                      .catch((e) => toast.push(e instanceof Error ? e.message : "Không tải thêm được", "err"))
+                      .finally(() => setMore(false));
+                  }}
+                >
+                  {more ? "Đang tải…" : "Xem thêm"}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

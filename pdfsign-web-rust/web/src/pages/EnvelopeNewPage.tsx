@@ -13,6 +13,10 @@ type Cc = { key: string; name: string; email: string };
 type Contact = { name: string; email: string; method: SignMethod; org?: string | null; taxCode?: string | null; jobTitle?: string | null };
 type PickedFile = { publicId: string; title: string };
 type Step = 1 | 2 | 3 | 4 | 5;
+type Snapshot = {
+  step: number; files: PickedFile[]; docType: DocType; autoNumber: boolean; docNumber: string; title: string; counterparty: string; value: string;
+  effective: string; expiry: string; parentId: string; stamp: boolean; message: string; days: number; mode: "sequential" | "parallel"; signers: Draft[]; cc: Cc[];
+};
 
 const STEPS: { n: Step; label: string }[] = [
   { n: 1, label: "Tài liệu" },
@@ -115,13 +119,48 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
   const [numPages, setNumPages] = useState<Record<number, number>>({});
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<{ msg: string; upgrade?: boolean } | null>(null);
+  const [mode, setMode] = useState<"sequential" | "parallel">("sequential");
+  // Draft: the wizard saves itself, so a closed tab loses nothing.
+  const [draftId] = useState(() => sp.get("draft") || `dr_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`);
+  const [restored, setRestored] = useState(!sp.get("draft"));
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const sent = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    api<{ documents: Doc[] }>("/documents")
+    const resume = sp.get("draft");
+    if (resume)
+      api<{ data: Snapshot }>(`/envelope-drafts/${resume}`)
+        .then(({ data: d }) => {
+          setFiles(d.files || []);
+          setDocType(d.docType || "hop_dong");
+          setAutoNumber(d.autoNumber ?? true);
+          setDocNumber(d.docNumber || "");
+          setTitle(d.title || "");
+          setCounterparty(d.counterparty || "");
+          setValue(d.value || "");
+          setEffective(d.effective || "");
+          setExpiry(d.expiry || "");
+          setParentId(d.parentId || "");
+          setStamp(d.stamp ?? true);
+          setMessage(d.message || "");
+          setDays(d.days || 14);
+          setMode(d.mode === "parallel" ? "parallel" : "sequential");
+          if (d.signers?.length) {
+            // Keep the saved keys (boxes point at them) and move the counter past them.
+            seq = Math.max(seq, ...[...d.signers, ...(d.cc || [])].map((s) => Number(String(s.key).replace(/\D/g, "")) + 1 || 0));
+            setSigners(d.signers);
+            setActive(d.signers[0].key);
+          }
+          setCc(d.cc || []);
+          setStep(d.files?.length ? ((Math.min(5, Math.max(1, d.step || 1)) as Step)) : 1);
+        })
+        .catch(() => toast.push("Không mở được bản nháp này. Bạn có thể soạn văn bản mới.", "err"))
+        .finally(() => setRestored(true));
+    api<{ documents: Doc[] }>("/documents?limit=200")
       .then((r) => {
         setDocs(r.documents);
-        const pre = sp.get("doc");
+        const pre = !resume && sp.get("doc");
         const d = pre && r.documents.find((x) => x.publicId === pre);
         if (d) addFile(d.publicId, d.title || "Tài liệu");
       })
@@ -285,6 +324,31 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
     setSelectedBox(`${s.key}:${s.boxes.length}`);
   }
 
+  // A draft can outlive its files (Free keeps unsigned files 2 days): drop the missing ones.
+  useEffect(() => {
+    if (!sp.get("draft") || !restored || !docs) return;
+    const kept = files.filter((f) => docs.some((d) => d.publicId === f.publicId));
+    if (kept.length === files.length) return;
+    setFiles(kept);
+    setSigners((list) => list.map((s) => ({ ...s, boxes: [] })));
+    setStep(1);
+    toast.push("Một số file trong bản nháp đã hết hạn lưu. Chọn lại file rồi đặt lại ô chữ ký.", "err");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored, docs]);
+
+  const snapshot: Snapshot = { step, files, docType, autoNumber, docNumber, title, counterparty, value, effective, expiry, parentId, stamp, message, days, mode, signers, cc };
+  const snapJson = JSON.stringify(snapshot);
+  useEffect(() => {
+    if (!restored || !files.length || sending || sent.current) return;
+    const t = setTimeout(() => {
+      api(`/envelope-drafts/${draftId}`, { method: "PUT", body: JSON.stringify({ title: title.trim() || files[0].title, data: snapshot }) })
+        .then(() => setSavedAt(new Date()))
+        .catch(() => undefined);
+    }, 1200);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapJson, restored]);
+
   async function send() {
     setSending(true);
     setError(null);
@@ -304,6 +368,7 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
           stamp,
           message: message.trim() || undefined,
           expiresDays: days,
+          signingMode: mode,
           cc: cc.filter((c) => c.email.trim()).map((c) => ({ name: c.name.trim() || undefined, email: c.email.trim() })),
           signers: signers.map((s) => ({
             name: s.name.trim(),
@@ -317,7 +382,9 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
           })),
         }),
       });
-      toast.push(`Đã gửi ${env.docNumber}, mời ${env.signers[0]?.name} ký`, "ok");
+      sent.current = true;
+      void api(`/envelope-drafts/${draftId}`, { method: "DELETE" }).catch(() => undefined);
+      toast.push(mode === "parallel" && signers.length > 1 ? `Đã gửi ${env.docNumber}, mời ${signers.length} người ký cùng lúc` : `Đã gửi ${env.docNumber}, mời ${env.signers[0]?.name} ký`, "ok");
       nav(`${SIGN_BASE}/${env.id}`);
     } catch (e) {
       const upgrade = e instanceof ApiError && (e.code === "ENVELOPE_LIMIT" || e.code === "PLAN_QUOTA_REACHED");
@@ -335,7 +402,10 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
       <Link to={SIGN_BASE} className="env-back">
         ← Sổ văn bản
       </Link>
-      <h1 className="h1">Gửi văn bản ký</h1>
+      <div className="env-new-head">
+        <h1 className="h1">Gửi văn bản ký</h1>
+        {savedAt && <span className="tiny" role="status">Đã lưu nháp lúc {savedAt.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}</span>}
+      </div>
       <ol className="env-stepper">
         {STEPS.map((s) => (
           <li key={s.n} className={step === s.n ? "is-on" : step > s.n ? "is-done" : ""}>
@@ -526,8 +596,24 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
 
       {step === 3 && (
         <section className="card card-pad">
-          <h2 className="h3">Người ký, ký lần lượt theo thứ tự</h2>
-          <p className="tiny env-party-help">Chọn mỗi người ký cho bên nào. Thứ tự ký không cần theo thứ tự bên, VD Bên B ký trước rồi Bên A ký sau.</p>
+          <div className="env-mode-head">
+            <h2 className="h3">Người ký</h2>
+            {signers.length > 1 && (
+              <div className="seg" role="group" aria-label="Trình tự ký">
+                <button type="button" className={mode === "sequential" ? "active" : ""} onClick={() => setMode("sequential")}>
+                  Ký lần lượt
+                </button>
+                <button type="button" className={mode === "parallel" ? "active" : ""} onClick={() => setMode("parallel")}>
+                  Ký cùng lúc
+                </button>
+              </div>
+            )}
+          </div>
+          <p className="tiny env-party-help">
+            {mode === "parallel" && signers.length > 1
+              ? "Mọi người nhận email mời ký cùng lúc, ai ký trước cũng được. Chọn mỗi người ký cho bên nào."
+              : "Mỗi người nhận email mời khi người trước ký xong. Chọn mỗi người ký cho bên nào; thứ tự ký không cần theo thứ tự bên, ví dụ Bên B ký trước rồi Bên A ký sau."}
+          </p>
           <ul className="env-signers">
             {signers.map((s, i) => (
               <li key={s.key} style={{ ["--c" as string]: color(i) }}>
@@ -685,6 +771,12 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
         <section className="card card-pad env-review">
           <h2 className="h3">Xem lại trước khi gửi</h2>
           <dl>
+            {signers.length > 1 && (
+              <div>
+                <dt>Trình tự ký</dt>
+                <dd>{mode === "parallel" ? "Ký cùng lúc, ai ký trước cũng được" : "Ký lần lượt theo thứ tự"}</dd>
+              </div>
+            )}
             <div>
               <dt>Văn bản</dt>
               <dd>

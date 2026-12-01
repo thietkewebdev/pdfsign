@@ -104,6 +104,53 @@ async fn promote_if_admin(state: &AppState, user_id: &str, email: &str) {
 pub struct LoginBody {
     pub email: String,
     pub password: String,
+    /// 6-digit authenticator code or a recovery code, when two-step sign-in is on.
+    pub code: Option<String>,
+}
+
+/// Checks the second step. Ok(false) = wrong code.
+pub async fn check_second_step(state: &AppState, user_id: &str, code: &str) -> AppResult<bool> {
+    type Row = (Option<String>, Option<String>, Option<i64>);
+    let (secret, recovery, last): Row = sqlx::query_as(
+        "SELECT totp_secret, totp_recovery, totp_last_step FROM users WHERE id = $1 AND totp_enabled_at IS NOT NULL",
+    )
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await?;
+    let Some(secret) = secret else {
+        return Ok(false);
+    };
+    if let Some(step) = crate::totp::verify(&secret, code, chrono::Utc::now().timestamp(), last) {
+        sqlx::query("UPDATE users SET totp_last_step = $2 WHERE id = $1")
+            .bind(user_id)
+            .bind(step)
+            .execute(&state.db)
+            .await?;
+        return Ok(true);
+    }
+    // A recovery code works once.
+    let norm: String = code
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_lowercase();
+    let mut hashes: Vec<String> = recovery
+        .as_deref()
+        .and_then(|r| serde_json::from_str(r).ok())
+        .unwrap_or_default();
+    let h = crate::crypto::sha256_hex(&format!("recovery|{user_id}|{norm}"));
+    if norm.len() >= 8 {
+        if let Some(i) = hashes.iter().position(|x| *x == h) {
+            hashes.remove(i);
+            sqlx::query("UPDATE users SET totp_recovery = $2 WHERE id = $1")
+                .bind(user_id)
+                .bind(serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".into()))
+                .execute(&state.db)
+                .await?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub async fn register(
@@ -199,6 +246,38 @@ pub async fn login(
     };
     if !verify_password(&body.password, &hash) {
         return Err(fail());
+    }
+    let two_step: bool =
+        sqlx::query_scalar("SELECT totp_enabled_at IS NOT NULL FROM users WHERE id = $1")
+            .bind(&id)
+            .fetch_one(&state.db)
+            .await?;
+    if two_step && !disabled {
+        match body
+            .code
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        {
+            None => {
+                return Err(AppError::coded(
+                    StatusCode::UNAUTHORIZED,
+                    "TOTP_REQUIRED",
+                    "Nhập mã 6 số từ ứng dụng xác thực",
+                ))
+            }
+            Some(code) => {
+                if !check_second_step(&state, &id, code).await? {
+                    throttle_hit(&acct_key, LOGIN_WINDOW);
+                    throttle_hit(&ip_key, LOGIN_WINDOW);
+                    return Err(AppError::coded(
+                        StatusCode::UNAUTHORIZED,
+                        "TOTP_INVALID",
+                        "Mã xác thực không đúng",
+                    ));
+                }
+            }
+        }
     }
     throttle_clear(&acct_key);
     promote_if_admin(&state, &id, &email).await;

@@ -5,6 +5,7 @@ pub mod error;
 pub mod esign;
 pub mod guest;
 pub mod mail;
+pub mod notify;
 pub mod payments;
 pub mod placement;
 pub mod plans;
@@ -15,6 +16,7 @@ pub mod services;
 pub mod stamp;
 pub mod state;
 pub mod storage;
+pub mod totp;
 
 use crate::config::Config;
 use crate::state::AppState;

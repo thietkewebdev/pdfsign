@@ -46,6 +46,8 @@ env:
   ESIGN_TIMESTAMP: "0"
   # All suites hit one server from one IP, back to back
   RATE_LIMIT_PER_MINUTE: "5000"
+  # Webhook tests post to a receiver on 127.0.0.1
+  WEBHOOK_ALLOW_PRIVATE: "1"
 
 jobs:
   linux:

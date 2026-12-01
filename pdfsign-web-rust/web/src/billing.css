@@ -85,3 +85,37 @@
 .bill-sec-form .tiny { margin: 0; }
 .bill-sec-actions { display: flex; gap: 8px; justify-content: flex-end; }
 @media (max-width: 560px) { .bill-sec-list > div { grid-template-columns: 1fr; gap: 2px; } }
+
+/* Two-step sign-in */
+.bill-2fa { max-width: none; grid-template-columns: 176px minmax(0, 1fr); gap: 20px; align-items: start; }
+.bill-2fa-qr { width: 176px; padding: 8px; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
+.bill-2fa-qr svg { display: block; width: 100%; height: auto; }
+.bill-2fa-steps { display: grid; gap: 12px; max-width: 420px; }
+.bill-2fa-steps p { margin: 0; font-size: 14px; line-height: 1.55; }
+.bill-2fa-secret { justify-self: start; padding: 6px 10px; border-radius: 8px; background: var(--bg-soft, #f4f5f7); font-size: 13.5px; letter-spacing: 0.04em; word-break: break-all; }
+.bill-2fa-codes { margin-top: 16px; padding: 16px; border-radius: 12px; background: #fffbeb; box-shadow: inset 0 0 0 1px #fde68a; }
+.bill-2fa-codes p { margin: 0 0 12px; font-size: 14px; line-height: 1.55; color: #78350f; }
+.bill-2fa-codes ul { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.bill-2fa-codes code { display: block; padding: 6px 8px; border-radius: 8px; background: #fff; text-align: center; font-size: 14px; letter-spacing: 0.06em; }
+@media (max-width: 560px) { .bill-2fa { grid-template-columns: 1fr; } }
+
+/* API keys and webhook */
+.bill-api-lead { margin: 4px 0 0; font-size: 14.5px; line-height: 1.6; max-width: 70ch; }
+.bill-api code { padding: 2px 6px; border-radius: 6px; background: var(--bg-soft, #f4f5f7); font-size: 12.5px; word-break: break-all; }
+.bill-api-h { margin: 22px 0 8px; font-size: 14.5px; font-weight: 650; }
+.bill-api-h + .tiny { margin: -4px 0 10px; }
+.bill-api-keys { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.bill-api-keys li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; }
+.bill-api-keys .tiny { display: block; margin-top: 2px; }
+.bill-api-row { display: flex; gap: 8px; max-width: 560px; }
+.bill-api-row .input { flex: 1; min-width: 0; }
+.bill-api-fresh { margin: 0 0 12px; padding: 14px 16px; border-radius: 12px; background: #fffbeb; box-shadow: inset 0 0 0 1px #fde68a; display: grid; gap: 10px; }
+.bill-api-fresh p { margin: 0; font-size: 14px; color: #78350f; }
+.bill-api-fresh code { background: #fff; padding: 8px 10px; font-size: 13px; }
+.bill-api-hook { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-top: 10px; }
+.bill-api-log { margin-top: 14px; font-size: 13.5px; }
+.bill-api-log summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+.bill-api-log ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.bill-api-log li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+@media (max-width: 560px) { .bill-api-row { flex-direction: column; } }
+.bill-api-ex pre { margin: 10px 0 0; padding: 14px 16px; border-radius: 10px; background: #0f172a; color: #e2e8f0; font-size: 12.5px; line-height: 1.6; overflow-x: auto; white-space: pre; }

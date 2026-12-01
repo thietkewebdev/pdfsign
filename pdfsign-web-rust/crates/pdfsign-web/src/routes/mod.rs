@@ -37,6 +37,26 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/verify-email/resend", post(auth::resend_verification))
         .route("/account/security", get(account::security))
         .route("/account/password", post(account::change_password))
+        .route("/account/2fa/setup", post(account::totp_setup))
+        .route("/account/2fa/enable", post(account::totp_enable))
+        .route("/account/2fa/disable", post(account::totp_disable))
+        .route("/account/api", get(account::api_info))
+        .route("/account/api-keys", post(account::api_key_create))
+        .route(
+            "/account/api-keys/{key_id}",
+            delete(account::api_key_revoke),
+        )
+        .route("/account/webhook", post(account::webhook_save))
+        .route("/account/webhook/test", post(account::webhook_test))
+        .route("/notifications", get(account::notifications))
+        .route("/notifications/read", post(account::notifications_read))
+        .route("/envelope-drafts", get(envelopes::drafts))
+        .route(
+            "/envelope-drafts/{draft_id}",
+            get(envelopes::draft_get)
+                .put(envelopes::draft_save)
+                .delete(envelopes::draft_delete),
+        )
         .route(
             "/account/sessions/revoke-others",
             post(account::revoke_other_sessions),

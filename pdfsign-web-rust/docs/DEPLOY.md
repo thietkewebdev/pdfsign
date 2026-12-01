@@ -158,4 +158,6 @@ from admin → Thanh toán → "Ghi nhận thanh toán".
   `https://pdfsign.vn/api/v1/health/ready`. It answers 200 only when the database responds
   and the storage directory is writable, 503 otherwise.
 - `RATE_LIMIT_PER_MINUTE` (default 300): requests per client IP per minute.
+- Migration 013 (two-step sign-in, drafts, notifications, API keys, webhooks) runs by itself at startup.
+- `WEBHOOK_ALLOW_PRIVATE`: leave unset in production. Tests set it to `1` so webhooks may reach 127.0.0.1; without it only public `https://` addresses are accepted. API reference: `docs/API.md`.
 - `COOKIE_SECURE=1` must be set in production (Secure cookies and the HSTS header).

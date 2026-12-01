@@ -92,8 +92,10 @@ export function ResetPasswordPage({ onAuth }: { onAuth: (u: User) => void }) {
     setBusy(true);
     setError("");
     try {
-      const u = await api<User>("/auth/reset", { method: "POST", body: JSON.stringify({ token, password }) });
-      onAuth(u);
+      const u = await api<User & { twoStep?: boolean }>("/auth/reset", { method: "POST", body: JSON.stringify({ token, password }) });
+      // Two-step accounts still sign in with their code after a reset.
+      if (u.twoStep) window.location.assign("/login?reset=1");
+      else onAuth(u);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không đặt lại được mật khẩu");
     } finally {

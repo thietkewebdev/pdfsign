@@ -262,3 +262,24 @@
 /* Unverified email notice above every app screen */
 .verify-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 18px; padding: 12px 16px; border-radius: 12px; background: var(--warn-bg, #fffbeb); box-shadow: inset 0 0 0 1px #fde68a; font-size: 14px; line-height: 1.5; color: #78350f; }
 .verify-banner .btn { background: #fff; flex: none; }
+
+/* Notification bell */
+.side-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bell { position: relative; flex: none; }
+.bell-btn { position: relative; }
+.bell-count { position: absolute; top: -3px; right: -3px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--brand, #dc2626); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 17px; text-align: center; box-shadow: 0 0 0 2px var(--side-bg, #0f172a); }
+.bell-panel { position: fixed; z-index: 60; top: 78px; left: 16px; width: 340px; max-width: calc(100vw - 24px); max-height: min(70vh, 480px); overflow: auto; border-radius: 14px; background: #fff; color: var(--ink); box-shadow: 0 18px 48px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.06); }
+.bell-head { margin: 0; padding: 14px 16px 8px; font-size: 14px; font-weight: 650; }
+.bell-empty { margin: 0; padding: 4px 16px 18px; font-size: 13.5px; line-height: 1.55; color: var(--muted); }
+.bell-panel ul { list-style: none; margin: 0; padding: 0 6px 6px; }
+.bell-panel li button { display: grid; gap: 2px; width: 100%; padding: 10px 10px 10px 22px; border: 0; border-radius: 10px; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; position: relative; }
+.bell-panel li button:hover, .bell-panel li button:focus-visible { background: #f4f5f7; }
+.bell-panel li button.unread::before { content: ""; position: absolute; left: 9px; top: 16px; width: 7px; height: 7px; border-radius: 50%; background: var(--brand, #dc2626); }
+.bell-panel strong { font-size: 13.5px; font-weight: 600; line-height: 1.4; }
+.bell-panel span { font-size: 13px; color: var(--muted); line-height: 1.4; }
+.bell-panel time { font-size: 12px; color: var(--muted); }
+.list-more { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; font-size: 13.5px; }
+@media (max-width: 960px) {
+  .side-top { order: 1; gap: 4px; }
+  .bell-panel { position: fixed; top: 58px; left: 12px; right: 12px; width: auto; }
+}

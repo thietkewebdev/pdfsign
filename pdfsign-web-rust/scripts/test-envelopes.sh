@@ -278,6 +278,63 @@ ok(s == 402, "Free: company logo needs Pro")
 adm.call("POST", "/admin/payments", {"user": sender_email, "plan": "pro", "planPeriod": "monthly", "months": 1, "amountVnd": 100000})
 s, br = sender.multipart("/account/branding", {"companyName": "CÔNG TY AN PHÁT", "logo": base64.b64decode(SIG.split(",")[1])})
 ok(s == 200 and br["hasLogo"] and br["companyName"] == "CÔNG TY AN PHÁT", "Pro saves company name and logo")
+# API key + webhook (Pro), notifications, drafts, paging.
+def api(method, path, key, body=None):
+    req = urllib.request.Request(BASE + path, data=json.dumps(body).encode() if body is not None else None, method=method,
+                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req) as r: return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b"null")
+s, k = sender.call("POST", "/account/api-keys", {"name": "ERP"})
+ok(s == 200 and k["key"].startswith("pds_") and len(k["key"]) >= 40, "Pro creates an API key")
+s, lst = api("GET", "/envelopes", k["key"]); ok(s == 200 and lst["total"] == 1, "API key lists signed documents")
+ok(api("GET", "/account/security", k["key"])[0] == 403 and api("POST", "/account/password", k["key"], {"newPassword": "x" * 10})[0] == 403, "API key cannot touch account settings")
+ok(api("GET", "/envelopes", "pds_" + "0" * 40)[0] == 401, "unknown API key refused")
+s, info = sender.call("GET", "/account/api"); ok(info["keys"][0]["prefix"] == k["key"][:12] and "key" not in info["keys"][0] and info["keys"][0]["lastUsedAt"], "key list shows prefix and last use, never the key")
+ok(sender.call("POST", "/account/webhook", {"url": "ftp://example.com/x"})[0] == 400, "webhook must be http(s)")
+s, wh = sender.call("POST", "/account/webhook", {"url": "http://127.0.0.1:9911/hook"}); ok(s == 200 and wh["secret"].startswith("whsec_"), "webhook saved with a signing secret")
+s, wt = sender.call("POST", "/account/webhook/test"); ok(s == 200 and wt["ok"] and wt["status"] == 200, "webhook test delivered")
+def hooks(event, timeout=8):
+    import hashlib, hmac
+    end = time.time() + timeout; path = os.path.join(os.environ["MOCK_DIR"], "hooks.jsonl")
+    while time.time() < end:
+        if os.path.exists(path):
+            got = [h for h in (json.loads(l) for l in open(path) if l.strip()) if json.loads(h["body"])["event"] == event]
+            if got:
+                h = got[-1]; good = "sha256=" + hmac.new(wh["secret"].encode(), f"{h['ts']}.{h['body']}".encode(), hashlib.sha256).hexdigest()
+                return json.loads(h["body"]), h["sig"] == good
+        time.sleep(0.3)
+    return None, False
+ev, signed_ok = hooks("webhook.test"); ok(ev is not None and signed_ok, "webhook body is signed with the secret")
+s, _ = sender.call("PUT", "/envelope-drafts/dr_test12345", {"title": "Nháp HĐ", "data": {"step": 3, "title": "Nháp HĐ"}})
+ok(s == 200 and sender.call("GET", "/envelope-drafts")[1]["drafts"][0]["title"] == "Nháp HĐ", "draft saved and listed")
+ok(sender.call("GET", "/envelope-drafts/dr_test12345")[1]["data"]["step"] == 3 and adm.call("GET", "/envelope-drafts/dr_test12345")[0] == 404, "draft read back, private to its owner")
+ok(sender.call("DELETE", "/envelope-drafts/dr_test12345")[0] == 200 and sender.call("GET", "/envelope-drafts")[1]["drafts"] == [], "draft deleted")
+s, dl = sender.call("GET", "/documents?limit=1"); ok(len(dl["documents"]) == 1 and dl["total"] == 3 and dl["hasMore"], f"documents page by page ({dl.get('total')})")
+ok(sender.call("GET", "/documents?q=second")[1]["total"] == 1, "documents search on the server")
+
+# Parallel signing: everyone is invited at once and may sign in any order.
+s, up4 = sender.multipart("/documents", {"title": "BB lam viec.pdf", "file": PDF})
+g_email, h_email = f"g-{tag}@example.com", f"h-{tag}@example.com"
+s, envp = sender.call("POST", "/envelopes", {"documentId": up4["publicId"], "docType": "bb_lam_viec", "signingMode": "parallel", "signers": [
+    {"name": "G", "email": g_email, "method": "electronic", "party": "Bên A", "boxes": [box(x=0.06)]},
+    {"name": "H", "email": h_email, "method": "electronic", "party": "Bên B", "boxes": [box(x=0.6)]}]})
+ok(s == 200 and envp["signingMode"] == "parallel" and [x["status"] for x in envp["signers"]] == ["pending", "pending"], f"parallel: both signers pending at once ({s} {envp})")
+tg, th = link_token(mails(g_email, "envelope_invite")[0]), link_token(mails(h_email, "envelope_invite")[0])
+def esign(tok, mail):
+    anon.call("POST", f"/sign/{tok}/otp")
+    c = re.search(r"\b(\d{6})\b", mails(mail, "envelope_otp")[0]["subject"]).group(1)
+    anon.call("POST", f"/sign/{tok}/otp/verify", {"code": c})
+    return anon.call("POST", f"/sign/{tok}/esign", {"signature": SIG, "agree": True})[0]
+ok(esign(th, h_email) == 200, "parallel: the second-listed signer signs first")
+ok(sender.call("GET", f"/envelopes/{envp['id']}")[1]["status"] == "in_progress", "parallel: still waiting for the other")
+ev, signed_ok = hooks("document.signed"); ok(ev and signed_ok and ev["data"]["signer"]["email"] == h_email, f"webhook document.signed ({ev})")
+ok(esign(tg, g_email) == 200 and sender.call("GET", f"/envelopes/{envp['id']}")[1]["status"] == "completed", "parallel: completed when both signed")
+s, fin = anon.call("GET", f"/sign/{tg}/file?download=1"); ok(len(sigs_of(fin)) == 2, "parallel: file carries both signatures")
+ev, signed_ok = hooks("document.completed"); ok(ev and signed_ok and ev["data"]["id"] == envp["id"], "webhook document.completed")
+s, nt = sender.call("GET", "/notifications")
+ok(nt["unread"] >= 2 and any(n["kind"] == "document.completed" and n["link"] == f"/van-ban-ky/{envp['id']}" for n in nt["items"]), f"bell lists signed and completed ({nt})")
+ok(sender.call("POST", "/notifications/read")[0] == 200 and sender.call("GET", "/notifications")[1]["unread"] == 0, "bell marked read")
 d_email = f"d-{tag}@example.com"
 s, env2 = sender.call("POST", "/envelopes", {"documentId": up2["publicId"], "docType": "bb_nghiem_thu", "parentId": env_id, "valueVnd": 5,
                                              "signers": [{"name": "D", "email": d_email, "method": "electronic", "boxes": [box()]}]})
@@ -334,9 +391,9 @@ s, v = anon.call("GET", f"/sign/{tf}")
 ok(v["envelope"]["status"] == "cancelled" and not v["me"]["myTurn"], "link shows the document is cancelled")
 ok(anon.call("POST", f"/sign/{tf}/job")[0] == 400, "cannot sign a cancelled document")
 s, lst = sender.call("GET", "/envelopes")
-ok(len(lst["envelopes"]) == 3 and lst["total"] == 3 and not lst["hasMore"] and lst["plan"] == "pro" and len(lst["docTypes"]) == 8, "register lists 3 documents")
-s, pg = sender.call("GET", "/envelopes?limit=2&offset=2")
-ok(len(pg["envelopes"]) == 1 and pg["total"] == 3 and pg["envelopes"][0]["id"] == env_id and len(pg["envelopes"][0]["signers"]) == 2 and pg["envelopes"][0]["files"] == 2, "register pages (limit/offset) with signers and file counts")
+ok(len(lst["envelopes"]) == 4 and lst["total"] == 4 and not lst["hasMore"] and lst["plan"] == "pro" and len(lst["docTypes"]) == 8, "register lists 4 documents")
+s, pg = sender.call("GET", "/envelopes?limit=2&offset=3")
+ok(len(pg["envelopes"]) == 1 and pg["total"] == 4 and pg["envelopes"][0]["id"] == env_id and len(pg["envelopes"][0]["signers"]) == 2 and pg["envelopes"][0]["files"] == 2, "register pages (limit/offset) with signers and file counts")
 s, f = sender.call("GET", f"/envelopes/{env_id}/file?doc=1&download=1")
 ok(s == 200 and f == finals[1], "sender downloads a finished file")
 print("ALL SIGNED DOCUMENT TESTS PASSED")

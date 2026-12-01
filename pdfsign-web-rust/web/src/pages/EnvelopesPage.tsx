@@ -70,6 +70,12 @@ function exportCsv(list: Envelope[]) {
 
 function Register() {
   const [data, setData] = useState<ListResp | null>(null);
+  const [drafts, setDrafts] = useState<{ id: string; title: string; updatedAt: string }[]>([]);
+  useEffect(() => {
+    api<{ drafts: { id: string; title: string; updatedAt: string }[] }>("/envelope-drafts")
+      .then((r) => setDrafts(r.drafts))
+      .catch(() => undefined);
+  }, []);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("all");
   const [type, setType] = useState("");
@@ -146,6 +152,35 @@ function Register() {
       )}
       {error && <div className="error">{error}</div>}
 
+      {drafts.length > 0 && (
+        <section className="env-drafts" aria-label="Bản nháp">
+          <h2>Bản nháp đang soạn</h2>
+          <ul>
+            {drafts.map((d) => (
+              <li key={d.id}>
+                <Link to={`${SIGN_BASE}/moi?draft=${d.id}`}>
+                  <strong>{d.title || "Văn bản chưa đặt tên"}</strong>
+                  <span>Sửa lần cuối {new Date(d.updatedAt).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" })}</span>
+                </Link>
+                <Link className="btn btn-ghost btn-sm" to={`${SIGN_BASE}/moi?draft=${d.id}`}>
+                  Soạn tiếp
+                </Link>
+                <button
+                  type="button"
+                  className="linkish doc-del"
+                  onClick={() =>
+                    api(`/envelope-drafts/${d.id}`, { method: "DELETE" })
+                      .then(() => setDrafts((l) => l.filter((x) => x.id !== d.id)))
+                      .catch((e) => toast.push(e instanceof Error ? e.message : "Không xóa được", "err"))
+                  }
+                >
+                  Xóa nháp
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {data && list.length === 0 && !filtered ? (
         <EmptyState />
       ) : (
@@ -255,7 +290,7 @@ function EmptyState() {
           <b>Tải file PDF</b> của bạn lên, chọn loại văn bản. PDFSign tự đánh số và in mã QR xác minh lên file.
         </li>
         <li>
-          <b>Thêm người ký</b> theo thứ tự, ký thay mặt công ty nào, và đặt ô chữ ký cho từng người.
+          <b>Thêm người ký</b> lần lượt hoặc cùng lúc, ký thay mặt công ty nào, và đặt ô chữ ký cho từng người.
         </li>
         <li>
           <b>PDFSign gửi email mời ký</b> lần lượt, nhắc khi chậm, gửi bản đã ký kèm chứng từ ký cho tất cả khi xong, và nhắc bạn trước khi hợp đồng hết hạn.
@@ -441,7 +476,7 @@ function EnvelopeDetail({ id }: { id: string }) {
           </section>
 
           <section className="card card-pad env-timeline" aria-label="Người ký">
-            <h2 className="h3">Người ký, theo thứ tự</h2>
+            <h2 className="h3">{env.signingMode === "parallel" ? "Người ký, ký cùng lúc" : "Người ký, theo thứ tự"}</h2>
             <ol>
               {env.signers.map((s) => {
                 const color = SIGNER_COLORS[(s.order - 1) % SIGNER_COLORS.length];

@@ -4,6 +4,7 @@ import { api, type User } from "../api";
 import { checkoutEnabled, useCheckoutEnabled } from "../checkout";
 import BrandingCard from "../components/BrandingCard";
 import SecurityCard from "../components/SecurityCard";
+import ApiCard from "../components/ApiCard";
 import ContactPlanModal from "../components/ContactPlanModal";
 import { BillingPeriod, CONTACT_PLAN, formatBytes, formatVnd, periodSuffix, Plan, planLabel, PLANS, priceFor, YEARLY_BONUS } from "../plans";
 import { HOME_FACTS } from "../homeContent";
@@ -184,6 +185,7 @@ export default function SettingsPage({ user, onUser }: { user: User; onUser?: (u
         </section>
         <SecurityCard user={user} onUser={onUser} />
         <BrandingCard plan={plan} />
+        <ApiCard />
       </div>
 
       <section className="bill-plans" aria-labelledby="bill-upgrade">

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { BrandLockup } from "./Brand";
 import Icon from "./Icon";
+import NotificationBell from "./NotificationBell";
 import { api, uploadPdf, type User } from "../api";
 import { planLabel } from "../plans";
 import { useToast } from "../toast";
@@ -85,7 +86,10 @@ export default function AppShell({
   return (
     <div className="shell">
       <aside className="sidebar">
-        <BrandLockup dark />
+        <div className="side-top">
+          <BrandLockup dark />
+          <NotificationBell />
+        </div>
         <button className="btn btn-primary side-cta" onClick={pick} disabled={busy}>
           <Icon name="pen" size={16} /> {busy ? "Đang tải lên…" : "Ký tài liệu"}
         </button>

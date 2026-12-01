@@ -96,6 +96,7 @@ struct EnvRow {
     expiry_date: Option<NaiveDate>,
     parent_id: Option<String>,
     verify_code: Option<String>,
+    signing_mode: String,
 }
 
 #[derive(FromRow, Clone)]
@@ -140,7 +141,7 @@ struct DocRow {
     final_sha256: Option<String>,
 }
 
-const ENV_COLS: &str = "id, user_id, document_id, title, message, status, current_order, original_sha256, final_sha256, expires_at, completed_at, created_at, doc_type, doc_number, counterparty, value_vnd, effective_date, expiry_date, parent_id, verify_code";
+const ENV_COLS: &str = "id, user_id, document_id, title, message, status, current_order, original_sha256, final_sha256, expires_at, completed_at, created_at, doc_type, doc_number, counterparty, value_vnd, effective_date, expiry_date, parent_id, verify_code, signing_mode";
 const SIGNER_COLS: &str = "id, envelope_id, order_index, name, email, method, boxes_json, status, link_nonce, invited_at, viewed_at, signed_at, declined_at, decline_reason, reminder_count, otp_hash, otp_expires_at, otp_attempts, otp_sent_count, otp_last_sent_at, otp_verified_at, sign_ip, sign_user_agent, cert_json, org, tax_code, job_title, party";
 
 fn ts(t: Option<DateTime<Utc>>) -> Value {
@@ -402,6 +403,39 @@ async fn invite(state: &AppState, env: &EnvRow, s: &SignerRow, reminder: bool) {
     }
 }
 
+fn public_data(state: &AppState, env: &EnvRow, status: &str) -> Value {
+    json!({
+        "id": env.id, "title": env.title, "docType": env.doc_type, "docNumber": env.doc_number,
+        "status": status, "verifyUrl": env.verify_code.as_deref().map(|c| verify_url(state, c)),
+        "url": sender_page(state, &env.id),
+    })
+}
+
+/// Bell + webhook for the sender.
+async fn tell_sender(
+    state: &AppState,
+    env: &EnvRow,
+    kind: &'static str,
+    status: &str,
+    title: String,
+    extra: Value,
+) {
+    crate::notify::notify(
+        state,
+        &env.user_id,
+        kind,
+        &title,
+        Some(&doc_label(env)),
+        Some(&format!("/van-ban-ky/{}", env.id)),
+    )
+    .await;
+    let mut data = public_data(state, env, status);
+    if let (Value::Object(d), Value::Object(e)) = (&mut data, extra) {
+        d.extend(e);
+    }
+    crate::notify::webhook(state, &env.user_id, kind, data);
+}
+
 /// Move forward: invite the next signer, or finish when everyone signed.
 async fn advance(state: &AppState, env_id: &str) -> AppResult<()> {
     let mut tx = state.db.begin().await?;
@@ -429,6 +463,20 @@ async fn advance(state: &AppState, env_id: &str) -> AppResult<()> {
     .bind(env_id)
     .fetch_optional(&mut *tx)
     .await?;
+    if next.is_some() && env.signing_mode == "parallel" {
+        // Everyone signs at once: invite all who are still waiting.
+        let all: Vec<SignerRow> = sqlx::query_as(&format!(
+            "UPDATE envelope_signers SET status = 'pending', invited_at = NOW() WHERE envelope_id = $1 AND status = 'waiting' RETURNING {SIGNER_COLS}"
+        ))
+        .bind(env_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        for s in &all {
+            invite(state, &env, s, false).await;
+        }
+        return Ok(());
+    }
     if let Some(s) = next {
         sqlx::query(
             "UPDATE envelope_signers SET status = 'pending', invited_at = NOW() WHERE id = $1",
@@ -505,6 +553,15 @@ async fn finish(state: &AppState, env: &EnvRow) -> AppResult<()> {
         "completed",
         json!({ "files": finals }),
         None,
+    )
+    .await;
+    tell_sender(
+        state,
+        env,
+        "document.completed",
+        "completed",
+        "Văn bản đã ký xong".into(),
+        json!({ "files": finals }),
     )
     .await;
     let sender = sender_of(state, &env.user_id).await;
@@ -591,6 +648,8 @@ pub struct CreateBody {
     pub parent_id: Option<String>,
     /// Print number + verification link/QR on the pages (default on).
     pub stamp: Option<bool>,
+    /// "parallel": everyone is invited at once; otherwise one after another.
+    pub signing_mode: Option<String>,
 }
 
 fn valid_email(e: &str) -> bool {
@@ -928,8 +987,8 @@ pub async fn create(
     let mut tx = state.db.begin().await?;
     sqlx::query(
         r#"INSERT INTO envelopes (id, user_id, document_id, title, message, expires_at, original_sha256,
-               doc_type, doc_number, counterparty, value_vnd, effective_date, expiry_date, parent_id, verify_code)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)"#,
+               doc_type, doc_number, counterparty, value_vnd, effective_date, expiry_date, parent_id, verify_code, signing_mode)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)"#,
     )
     .bind(&env_id)
     .bind(&uid)
@@ -946,6 +1005,7 @@ pub async fn create(
     .bind(expiry_date)
     .bind(&parent_id)
     .bind(&code)
+    .bind(if body.signing_mode.as_deref() == Some("parallel") { "parallel" } else { "sequential" })
     .execute(&mut *tx)
     .await?;
     for (pos, doc_id, t, stamped, sha) in &doc_rows {
@@ -1078,6 +1138,7 @@ fn env_summary(state: &AppState, env: &EnvRow) -> Value {
         "parentId": env.parent_id,
         "verifyCode": env.verify_code,
         "verifyUrl": env.verify_code.as_deref().map(|c| verify_url(state, c)),
+        "signingMode": env.signing_mode,
     })
 }
 
@@ -1285,6 +1346,12 @@ pub async fn cancel(
         Some(&headers),
     )
     .await;
+    crate::notify::webhook(
+        &state,
+        &env.user_id,
+        "document.cancelled",
+        public_data(&state, &env, "cancelled"),
+    );
     let sender = sender_of(&state, &env.user_id).await;
     for s in load_signers(&state, &env.id)
         .await?
@@ -1429,6 +1496,112 @@ pub async fn sender_file(
 ) -> AppResult<Response> {
     let env = owned(&state, &user, &id).await?;
     file_response(&state, &env, q.doc.unwrap_or(0), q.download.is_some()).await
+}
+
+/// Unsent documents of this account.
+pub async fn drafts(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+    let rows: Vec<(String, Option<String>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, title, updated_at FROM envelope_drafts WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 50",
+    )
+    .bind(&user.0.id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(
+        json!({ "drafts": rows.iter().map(|r| json!({ "id": r.0, "title": r.1, "updatedAt": r.2.to_rfc3339() })).collect::<Vec<_>>() }),
+    ))
+}
+
+pub async fn draft_get(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    let row: Option<(Option<String>, String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT title, data_json, updated_at FROM envelope_drafts WHERE id = $1 AND user_id = $2",
+    )
+    .bind(&id)
+    .bind(&user.0.id)
+    .fetch_optional(&state.db)
+    .await?;
+    let (title, data, at) = row.ok_or_else(|| AppError::not_found("Không tìm thấy bản nháp"))?;
+    Ok(Json(
+        json!({ "id": id, "title": title, "updatedAt": at.to_rfc3339(),
+        "data": serde_json::from_str::<Value>(&data).unwrap_or(Value::Null) }),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct DraftBody {
+    pub title: Option<String>,
+    pub data: Value,
+}
+
+/// PUT: the wizard saves its state under an id it chose (create or update).
+pub async fn draft_save(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<DraftBody>,
+) -> AppResult<Json<Value>> {
+    if id.len() < 8
+        || id.len() > 40
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(AppError::bad("Mã bản nháp không hợp lệ"));
+    }
+    let data = body.data.to_string();
+    if data.len() > 200_000 {
+        return Err(AppError::bad("Bản nháp quá lớn"));
+    }
+    let exists: Option<String> =
+        sqlx::query_scalar("SELECT user_id FROM envelope_drafts WHERE id = $1")
+            .bind(&id)
+            .fetch_optional(&state.db)
+            .await?;
+    match exists {
+        Some(owner) if owner != user.0.id => {
+            return Err(AppError::not_found("Không tìm thấy bản nháp"))
+        }
+        Some(_) => {}
+        None => {
+            let n: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM envelope_drafts WHERE user_id = $1")
+                    .bind(&user.0.id)
+                    .fetch_one(&state.db)
+                    .await?;
+            if n >= 50 {
+                return Err(AppError::bad(
+                    "Đã có 50 bản nháp. Xóa bớt bản cũ trong Sổ văn bản.",
+                ));
+            }
+        }
+    }
+    sqlx::query(
+        r#"INSERT INTO envelope_drafts (id, user_id, title, data_json) VALUES ($1,$2,$3,$4)
+           ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, data_json = EXCLUDED.data_json, updated_at = NOW()"#,
+    )
+    .bind(&id)
+    .bind(&user.0.id)
+    .bind(clean(&body.title, 200))
+    .bind(&data)
+    .execute(&state.db)
+    .await?;
+    Ok(Json(json!({ "ok": true, "id": id })))
+}
+
+pub async fn draft_delete(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    sqlx::query("DELETE FROM envelope_drafts WHERE id = $1 AND user_id = $2")
+        .bind(&id)
+        .bind(&user.0.id)
+        .execute(&state.db)
+        .await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// People this sender has asked to sign before, newest first (address book for the wizard).
@@ -1730,6 +1903,7 @@ pub async fn sign_view(
             "expiresAt": env.expires_at.to_rfc3339(), "completedAt": ts(env.completed_at),
             "docType": t.0, "docTypeLabel": t.1, "docNumber": env.doc_number,
             "verifyUrl": env.verify_code.as_deref().map(|c| verify_url(&state, c)),
+            "signingMode": env.signing_mode,
             "sender": {
                 "name": sender.display, "email": sender.email, "company": sender.company,
                 "logoUrl": if sender.has_logo { Some(format!("/api/v1/sign/{token}/logo")) } else { None },
@@ -2112,6 +2286,17 @@ async fn after_signed(state: &AppState, env: &EnvRow, s: &SignerRow) -> AppResul
     .bind(&env.id)
     .fetch_one(&state.db)
     .await?;
+    if remaining > 0 {
+        tell_sender(
+            state,
+            env,
+            "document.signed",
+            "in_progress",
+            format!("{} đã ký", s.name),
+            json!({ "signer": { "name": s.name, "email": s.email, "party": s.party, "method": s.method }, "remaining": remaining }),
+        )
+        .await;
+    }
     if remaining > 0 && !sender.email.is_empty() && !s.email.eq_ignore_ascii_case(&sender.email) {
         crate::mail::send_background(
             state,
@@ -2162,6 +2347,23 @@ pub async fn start_job(
     .bind(pos)
     .fetch_one(&state.db)
     .await?;
+    // Signing at once: two tokens writing the same file would lose one signature.
+    let busy: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM signing_jobs WHERE document_id = $1 AND envelope_signer_id IS NOT NULL
+             AND envelope_signer_id <> $2 AND (status = 'COMPLETING' OR (status = 'READY' AND launch_used_at IS NOT NULL))
+             AND created_at > NOW() - INTERVAL '3 minutes'"#,
+    )
+    .bind(&doc_id)
+    .bind(&s.id)
+    .fetch_one(&state.db)
+    .await?;
+    if busy > 0 {
+        return Err(AppError::coded(
+            StatusCode::CONFLICT,
+            "FILE_BUSY",
+            "Một bên khác đang ký file này. Đợi khoảng một phút rồi bấm ký lại.",
+        ));
+    }
     let (ver_id, _, _) = latest_version(&state, &doc_id).await?;
     let job_id = generate_id("job_");
     let jti = generate_jti();
@@ -2257,6 +2459,22 @@ pub async fn check_job_certificate(state: &AppState, job_id: &str, pdf: &[u8]) -
             .fetch_one(&state.db)
             .await?;
     let Some(sid) = sid else { return Ok(()) };
+    // The signature must sit on the newest file: if someone else signed meanwhile,
+    // storing this one would drop theirs.
+    let fresh: bool = sqlx::query_scalar(
+        r#"SELECT j.document_version_id = (SELECT v.id FROM document_versions v WHERE v.document_id = j.document_id ORDER BY v.version DESC LIMIT 1)
+           FROM signing_jobs j WHERE j.id = $1"#,
+    )
+    .bind(job_id)
+    .fetch_one(&state.db)
+    .await?;
+    if !fresh {
+        return Err(AppError::coded(
+            StatusCode::CONFLICT,
+            "VERSION_STALE",
+            "Một bên khác vừa ký xong file này. Quay lại trang ký và bấm ký lại để ký trên bản mới nhất.",
+        ));
+    }
     let row: Option<(String, Option<String>, Option<String>)> =
         sqlx::query_as("SELECT envelope_id, tax_code, org FROM envelope_signers WHERE id = $1")
             .bind(&sid)
@@ -2396,6 +2614,15 @@ pub async fn decline(
         "declined",
         json!({ "reason": reason }),
         Some(&headers),
+    )
+    .await;
+    tell_sender(
+        &state,
+        &env,
+        "document.declined",
+        "declined",
+        format!("{} từ chối ký", s.name),
+        json!({ "signer": { "name": s.name, "email": s.email, "party": s.party }, "reason": reason }),
     )
     .await;
     let sender = sender_of(&state, &env.user_id).await;
@@ -2721,6 +2948,15 @@ pub async fn housekeeping(state: &AppState) -> anyhow::Result<(usize, usize)> {
     .await?;
     for env in &expired {
         event(state, &env.id, None, "expired", Value::Null, None).await;
+        tell_sender(
+            state,
+            env,
+            "document.expired",
+            "expired",
+            "Văn bản hết hạn ký".into(),
+            json!({}),
+        )
+        .await;
         let sender = sender_of(state, &env.user_id).await;
         if !sender.email.is_empty() {
             crate::mail::send_background(

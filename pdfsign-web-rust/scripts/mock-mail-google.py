@@ -22,6 +22,12 @@ class Base(BaseHTTPRequestHandler):
 
 class Mail(Base):
     def do_POST(self):
+        if self.path.startswith("/hook"):
+            # Webhook receiver for tests: keeps body + signature headers.
+            raw = self.body()
+            with open(os.path.join(os.path.dirname(MAIL), "hooks.jsonl"), "a") as f:
+                f.write(json.dumps({"path": self.path, "body": raw, "ts": self.headers.get("X-PDFSign-Timestamp"), "sig": self.headers.get("X-PDFSign-Signature")}) + "\n")
+            return self.send(500 if "fail" in self.path else 200, {"ok": True})
         if self.path != "/v1/emails": return self.send(404, {"error": "not found"})
         if self.headers.get("Authorization") != "Bearer test-digimail-key": return self.send(401, {"error": "bad key"})
         msg = json.loads(self.body()); msg["_idem"] = self.headers.get("Idempotency-Key")

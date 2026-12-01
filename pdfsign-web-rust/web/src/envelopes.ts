@@ -82,6 +82,7 @@ export type Envelope = {
   message?: string | null;
   status: EnvStatus;
   currentOrder: number;
+  signingMode?: "sequential" | "parallel";
   createdAt: string;
   expiresAt: string;
   completedAt?: string | null;

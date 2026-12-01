@@ -97,6 +97,31 @@ ok(s == 200 and d["signedOut"] == 1, "password changed, other device signed out"
 ok(other.call("GET", "/auth/me")[0] == 401 and u.call("GET", "/auth/me")[0] == 200, "only this device stays signed in")
 ok(len(mails(email, "password_changed")) == 1, "password change notice emailed")
 pw = "changed-pass-456"
+
+# --- two-step sign-in (TOTP)
+import base64, hashlib, hmac, struct
+def totp(secret, step_offset=0):
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    h = hmac.new(key, struct.pack(">Q", int(time.time()) // 30 + step_offset), hashlib.sha1).digest()
+    o = h[19] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7fffffff) % 1000000)
+s, st = u.call("POST", "/account/2fa/setup"); ok(s == 200 and st["otpauthUrl"].startswith("otpauth://totp/PDFSign:") and "<svg" in st["qrSvg"], "2FA setup returns secret and QR")
+ok(u.call("POST", "/account/2fa/enable", {"code": "000000"})[0] == 400, "2FA needs a right code to turn on")
+code = totp(st["secret"])
+s, en = u.call("POST", "/account/2fa/enable", {"code": code}); ok(s == 200 and len(en["recoveryCodes"]) == 10, "2FA on, 10 recovery codes")
+ok(u.call("GET", "/account/security")[1]["twoStep"] is True, "security shows 2FA on")
+t = Client(); s, d = t.call("POST", "/auth/login", {"email": email, "password": pw})
+ok(s == 401 and d.get("errorCode") == "TOTP_REQUIRED", "login with password alone asks for the code")
+s, d = t.call("POST", "/auth/login", {"email": email, "password": pw, "code": code})
+ok(s == 401 and d.get("errorCode") == "TOTP_INVALID", "a code already used is refused (no replay)")
+ok(t.call("POST", "/auth/login", {"email": email, "password": pw, "code": totp(st["secret"], 1)})[0] == 200, "login with a fresh code")
+t2 = Client(); rc = en["recoveryCodes"][0]
+ok(t2.call("POST", "/auth/login", {"email": email, "password": pw, "code": rc})[0] == 200, "login with a recovery code")
+ok(Client().call("POST", "/auth/login", {"email": email, "password": pw, "code": rc})[1].get("errorCode") == "TOTP_INVALID", "recovery code works once")
+ok(u.call("POST", "/account/2fa/disable", {"code": "111111"})[0] == 400, "turning 2FA off needs a code")
+ok(u.call("POST", "/account/2fa/disable", {"code": en["recoveryCodes"][1]})[0] == 200 and u.call("GET", "/account/security")[1]["twoStep"] is False, "2FA off with a recovery code")
+ok(Client().call("POST", "/auth/login", {"email": email, "password": pw})[0] == 200, "password alone works again")
+
 bf = Client(); codes = [bf.call("POST", "/auth/login", {"email": e2, "password": f"guess-{i}-xxxx"})[0] for i in range(9)]
 ok(codes[:8] == [401] * 8 and codes[8] == 429, f"login locks after 8 wrong passwords ({codes})")
 ok(bf.call("POST", "/auth/login", {"email": e2, "password": pw})[0] == 429, "even the right password waits out the lock")

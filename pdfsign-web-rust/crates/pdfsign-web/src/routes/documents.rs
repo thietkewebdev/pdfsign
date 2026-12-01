@@ -4,7 +4,7 @@ use crate::error::{AppError, AppResult};
 use crate::guest::{assert_under_limit, ensure_guest, guest_from_jar, GUEST_FREE_LIMIT};
 use crate::plans::{assert_can_sign, retention_label};
 use crate::state::AppState;
-use axum::extract::{Multipart, Path, State};
+use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
@@ -52,18 +52,60 @@ fn expiry_fields(state: &AppState, expires_at: Option<chrono::DateTime<Utc>>) ->
     })
 }
 
-pub async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
-    let rows = sqlx::query_as::<_, DocListRow>(
+#[derive(serde::Deserialize, Default)]
+pub struct DocListQuery {
+    pub q: Option<String>,
+    /// "today" | "week"
+    pub since: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+const DOC_FILTER: &str = r#"d.user_id = $1 AND d.status = 'ACTIVE' AND d.purged_at IS NULL
+             AND ($2::TEXT IS NULL OR d.title ILIKE $2 OR d.public_id ILIKE $2)
+             AND ($3::INT IS NULL OR d.created_at >= NOW() - make_interval(days => $3::INT))"#;
+
+pub async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<DocListQuery>,
+) -> AppResult<Json<Value>> {
+    let like =
+        q.q.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("%{}%", s.replace(['\\', '%', '_'], "")));
+    let days: Option<i32> = match q.since.as_deref() {
+        Some("today") => Some(1),
+        Some("week") => Some(7),
+        _ => None,
+    };
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let offset = q.offset.unwrap_or(0).max(0);
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM documents d WHERE {DOC_FILTER}"
+    ))
+    .bind(&user.0.id)
+    .bind(&like)
+    .bind(days)
+    .fetch_one(&state.db)
+    .await?;
+    let rows = sqlx::query_as::<_, DocListRow>(&format!(
         r#"SELECT d.id, d.public_id, d.title, d.status, d.created_at, d.expires_at,
                   (SELECT MAX(v.version) FROM document_versions v WHERE v.document_id = d.id) AS version
            FROM documents d
-           WHERE d.user_id = $1 AND d.status = 'ACTIVE' AND d.purged_at IS NULL
+           WHERE {DOC_FILTER}
            ORDER BY d.created_at DESC
-           LIMIT 1000"#,
-    )
+           LIMIT $4 OFFSET $5"#
+    ))
     .bind(&user.0.id)
+    .bind(&like)
+    .bind(days)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(&state.db)
     .await?;
+    let shown = rows.len() as i64;
 
     let docs: Vec<Value> = rows
         .into_iter()
@@ -93,6 +135,8 @@ pub async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Js
         .is_some_and(|p| p != crate::plans::PLAN_FREE);
     Ok(Json(json!({
         "documents": docs,
+        "total": total,
+        "hasMore": offset + shown < total,
         "retentionHours": state.cfg.file_retention_hours,
         "retentionLabel": if keeps { "Gói Pro: file được lưu lâu dài".to_string() } else { retention_label(state.cfg.file_retention_hours) },
         "keepsFiles": keeps,
