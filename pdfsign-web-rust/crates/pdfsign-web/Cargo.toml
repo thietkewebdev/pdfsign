@@ -48,6 +48,7 @@ der = "0.7"
 # Verification footer + QR stamped on PDFs before signing.
 lopdf = { version = "0.47", default-features = false }
 qrcode = { version = "0.14", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 unicode-normalization = "0.1"
 spki = "0.7"
 

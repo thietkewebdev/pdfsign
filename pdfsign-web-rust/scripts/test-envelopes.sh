@@ -307,6 +307,26 @@ s, lk = sender.call("GET", f"/envelopes/{env3['id']}/signers/{env3['signers'][0]
 ok(s == 200 and lk["link"].endswith(tf), "sender can copy the signer's link")
 s, _ = sender.call("POST", f"/envelopes/{env3['id']}/remind")
 ok(s == 429, "remind right after inviting is throttled")
+# Wrong address: the sender fixes the signer, the old link dies, a new invite goes out.
+f2_email = f"f2-{tag}@example.com"; sid3 = env3["signers"][0]["id"]
+ok(sender.call("POST", f"/envelopes/{env3['id']}/signers/{sid3}", {"name": "F", "email": "bad"})[0] == 400, "signer fix: invalid email refused")
+s, d = sender.call("POST", f"/envelopes/{env3['id']}/signers/{sid3}", {"name": "Phạm Văn F", "email": f2_email})
+ok(s == 200 and d["signers"][0]["email"] == f2_email and d["signers"][0]["name"] == "Phạm Văn F", "sender changes a pending signer's name and email")
+ok(anon.call("GET", f"/sign/{tf}")[0] == 404, "old signing link stops working")
+tf = link_token(mails(f2_email, "envelope_invite")[0]); f_email = f2_email
+ok(anon.call("GET", f"/sign/{tf}")[1]["me"]["email"] == f2_email, "new address gets a working invite")
+ok(sender.call("POST", f"/envelopes/{env_id}/signers/{env['signers'][0]['id']}", {"email": f"x-{tag}@example.com"})[0] == 400, "a signer who already signed cannot be changed")
+s, au3 = sender.call("GET", f"/envelopes/{env3['id']}/audit")
+ok(any(e["event"] == "signer_changed" and e["detail"]["to"] == f2_email for e in au3["events"]), "audit records the change")
+s, ct = sender.call("GET", "/envelope-contacts")
+by = {c["email"]: c for c in ct["contacts"]}
+ok(s == 200 and by[b_email]["org"] == "Công ty Bình Minh" and by[b_email]["taxCode"] == MST_B and by[b_email]["method"] == "digital" and f2_email in by, "address book lists past signers with company and tax code")
+s, z = sender.call("GET", f"/envelopes/{env_id}/zip")
+import io, zipfile
+names = zipfile.ZipFile(io.BytesIO(z)).namelist() if s == 200 else []
+ok(len(names) == 3 and all("/" in n and n.endswith(".pdf") for n in names) and any(n.startswith(f"HĐ-{year}-0001") for n in names) and any(n.startswith(f"BBNT-{year}-0001") for n in names), f"zip holds the whole bộ hồ sơ, a folder per document ({names})")
+ok(zipfile.ZipFile(io.BytesIO(z)).read([n for n in names if "Phu luc" in n][0]) == finals[1], "zipped file is the signed one")
+ok(anon.call("GET", f"/envelopes/{env_id}/zip")[0] == 401, "zip needs the sender's account")
 s, c = sender.call("POST", f"/envelopes/{env3['id']}/cancel")
 ok(s == 200 and c["status"] == "cancelled", "sender cancels")
 ok(len(mails(f_email, "envelope_stopped")) == 1, "pending signer told it was cancelled")

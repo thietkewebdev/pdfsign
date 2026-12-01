@@ -1431,6 +1431,226 @@ pub async fn sender_file(
     file_response(&state, &env, q.doc.unwrap_or(0), q.download.is_some()).await
 }
 
+/// People this sender has asked to sign before, newest first (address book for the wizard).
+pub async fn contacts(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+    type Row = (
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        r#"SELECT name, email, method, org, tax_code, job_title FROM (
+             SELECT DISTINCT ON (lower(s.email)) s.name, s.email, s.method, s.org, s.tax_code, s.job_title, e.created_at
+             FROM envelope_signers s JOIN envelopes e ON e.id = s.envelope_id
+             WHERE e.user_id = $1 AND s.method <> 'cc'
+             ORDER BY lower(s.email), e.created_at DESC
+           ) c ORDER BY created_at DESC LIMIT 300"#,
+    )
+    .bind(&user.0.id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(json!({ "contacts": rows.iter().map(|r| json!({
+        "name": r.0, "email": r.1, "method": r.2, "org": r.3, "taxCode": r.4, "jobTitle": r.5,
+    })).collect::<Vec<_>>() })))
+}
+
+#[derive(Deserialize)]
+pub struct SignerPatch {
+    pub name: Option<String>,
+    pub email: String,
+}
+
+/// Fix a signer who has not signed yet (wrong address, someone else signs instead).
+/// The old link stops working; a signer whose turn it is gets a new invite.
+pub async fn update_signer(
+    State(state): State<AppState>,
+    user: AuthUser,
+    headers: HeaderMap,
+    Path((id, signer_id)): Path<(String, String)>,
+    Json(body): Json<SignerPatch>,
+) -> AppResult<Json<Value>> {
+    let env = owned(&state, &user, &id).await?;
+    if env.status != "in_progress" {
+        return Err(AppError::bad("Văn bản này đã kết thúc"));
+    }
+    let signers = load_signers(&state, &env.id).await?;
+    let s = signers
+        .iter()
+        .find(|s| s.id == signer_id)
+        .ok_or_else(|| AppError::not_found("Không tìm thấy người ký"))?;
+    if s.status != "pending" && s.status != "waiting" {
+        return Err(AppError::bad("Chỉ sửa được người chưa ký"));
+    }
+    let email = body.email.trim().to_lowercase();
+    if !valid_email(&email) {
+        return Err(AppError::bad("Email không hợp lệ"));
+    }
+    if signers
+        .iter()
+        .any(|o| o.id != s.id && o.email.eq_ignore_ascii_case(&email))
+    {
+        return Err(AppError::bad(format!(
+            "Email {email} đã có trong văn bản này"
+        )));
+    }
+    let name = clean(&body.name, 120).unwrap_or_else(|| s.name.clone());
+    if email == s.email && name == s.name {
+        return detail_json(&state, &env).await.map(Json);
+    }
+    // Files this signer already signed with a token stay signed; they only finish the rest.
+    sqlx::query(
+        r#"UPDATE envelope_signers SET name = $2, email = $3, link_nonce = $4, viewed_at = NULL,
+               otp_hash = NULL, otp_expires_at = NULL, otp_attempts = 0, otp_sent_count = 0,
+               otp_last_sent_at = NULL, otp_verified_at = NULL, reminder_count = 0, last_reminded_at = NULL,
+               invited_at = CASE WHEN status = 'pending' THEN NOW() ELSE invited_at END
+           WHERE id = $1 AND status IN ('pending', 'waiting')"#,
+    )
+    .bind(&s.id)
+    .bind(&name)
+    .bind(&email)
+    .bind(generate_id(""))
+    .execute(&state.db)
+    .await?;
+    event(
+        &state,
+        &env.id,
+        Some(&s.id),
+        "signer_changed",
+        json!({ "by": user.0.email, "from": s.email, "to": email, "name": name }),
+        Some(&headers),
+    )
+    .await;
+    if s.status == "pending" {
+        let fresh: SignerRow = sqlx::query_as(&format!(
+            "SELECT {SIGNER_COLS} FROM envelope_signers WHERE id = $1"
+        ))
+        .bind(&s.id)
+        .fetch_one(&state.db)
+        .await?;
+        invite(&state, &env, &fresh, false).await;
+    }
+    detail_json(&state, &env).await.map(Json)
+}
+
+fn zip_name(s: &str) -> String {
+    let t: String = s
+        .trim()
+        .trim_end_matches(".pdf")
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .take(80)
+        .collect();
+    if t.trim().is_empty() {
+        "van-ban".into()
+    } else {
+        t.trim().to_string()
+    }
+}
+
+/// One .zip with the latest version of every file of this document and of the rest of its
+/// bộ hồ sơ (contract, appendices, minutes), a folder per document.
+pub async fn download_zip(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> AppResult<Response> {
+    let env = owned(&state, &user, &id).await?;
+    let (parent, kids) = related(&state, &env).await?;
+    let mut set: Vec<EnvRow> = Vec::new();
+    set.extend(parent);
+    set.push(env.clone());
+    set.extend(kids);
+    set.retain(|e| e.user_id == user.0.id);
+    let many = set.len() > 1;
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut total = 0usize;
+    for e in &set {
+        let folder = zip_name(&match e.doc_number.as_deref() {
+            Some(n) => format!("{n} {}", e.title),
+            None => e.title.clone(),
+        });
+        for d in load_docs(&state, &e.id).await? {
+            let Ok((_, _, key)) = latest_version(&state, &d.document_id).await else {
+                continue;
+            };
+            let Ok(bytes) = state.storage.read(&key).await else {
+                continue;
+            };
+            total += bytes.len();
+            if total > 300 * 1024 * 1024 {
+                return Err(AppError::bad(
+                    "Bộ hồ sơ quá lớn để nén một lần, hãy tải từng file",
+                ));
+            }
+            let file = format!("{}.pdf", zip_name(d.title.as_deref().unwrap_or(&e.title)));
+            let mut path = if many {
+                format!("{folder}/{file}")
+            } else {
+                file
+            };
+            let mut n = 2;
+            while entries.iter().any(|x| x.0 == path) {
+                path = path
+                    .trim_end_matches(".pdf")
+                    .trim_end_matches(&format!(" ({})", n - 1))
+                    .to_string()
+                    + &format!(" ({n}).pdf");
+                n += 1;
+            }
+            entries.push((path, bytes));
+        }
+    }
+    if entries.is_empty() {
+        return Err(AppError::not_found("File không còn trên máy chủ"));
+    }
+    let data = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        use std::io::Write;
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opt = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, bytes) in entries {
+            w.start_file(name, opt).map_err(|e| e.to_string())?;
+            w.write_all(&bytes).map_err(|e| e.to_string())?;
+        }
+        Ok(w.finish().map_err(|e| e.to_string())?.into_inner())
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?
+    .map_err(AppError::internal)?;
+    let root = set.first().unwrap_or(&env);
+    let ascii: String = zip_name(root.doc_number.as_deref().unwrap_or("ho-so"))
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip".to_string()),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{ascii}.zip\""),
+            ),
+        ],
+        data,
+    )
+        .into_response())
+}
+
 // ---------------------------------------------------------------------------
 // Signer (public, by private link)
 // ---------------------------------------------------------------------------

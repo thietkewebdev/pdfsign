@@ -275,6 +275,7 @@ function EnvelopeDetail({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [fileIdx, setFileIdx] = useState(0);
+  const [editing, setEditing] = useState<{ id: string; name: string; email: string } | null>(null);
 
   const load = useCallback(() => {
     api<Envelope>(`/envelopes/${id}`)
@@ -369,6 +370,11 @@ function EnvelopeDetail({ id }: { id: string }) {
           {fileUrl && (
             <a className="btn btn-ghost" href={`/api/v1/envelopes/${env.id}/file?doc=${file.position}&download=1`}>
               <Icon name="download" size={15} /> Tải file
+            </a>
+          )}
+          {(files.length > 1 || kit.length > 1) && (
+            <a className="btn btn-ghost" href={`/api/v1/envelopes/${env.id}/zip`}>
+              <Icon name="download" size={15} /> {kit.length > 1 ? "Tải cả bộ hồ sơ (.zip)" : "Tải tất cả (.zip)"}
             </a>
           )}
           <Link className="btn btn-ghost" to={`${SIGN_BASE}/${env.id}/chung-tu`}>
@@ -476,6 +482,11 @@ function EnvelopeDetail({ id }: { id: string }) {
                           Sao chép link ký để gửi Zalo
                         </button>
                       )}
+                      {(s.status === "pending" || s.status === "waiting") && env.status === "in_progress" && (
+                        <button type="button" className="linkish env-copy" onClick={() => setEditing({ id: s.id, name: s.name, email: s.email })}>
+                          Sửa tên, email người ký
+                        </button>
+                      )}
                     </div>
                   </li>
                 );
@@ -535,6 +546,41 @@ function EnvelopeDetail({ id }: { id: string }) {
           {fileUrl ? <PdfPages key={fileUrl} url={fileUrl} boxes={boxes} maxWidth={720} /> : <p className="muted">Tài liệu không còn trên máy chủ.</p>}
         </section>
       </div>
+
+      {editing && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Sửa người ký" onMouseDown={(e) => e.target === e.currentTarget && setEditing(null)}>
+          <form
+            className="card card-pad modal"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const body = JSON.stringify({ name: editing.name, email: editing.email });
+              setEditing(null);
+              void act("Đã cập nhật người ký", () => api(`/envelopes/${env.id}/signers/${editing.id}`, { method: "POST", body }));
+            }}
+          >
+            <h3 className="h3">Sửa người ký</h3>
+            <p className="muted" style={{ fontSize: 14, margin: "8px 0 14px" }}>
+              Dùng khi gõ nhầm email hoặc đổi người ký. Link ký cũ hết hiệu lực; nếu đang đến lượt, người này nhận email mời mới.
+            </p>
+            <div className="env-field">
+              <label htmlFor="ed-name">Họ tên</label>
+              <input id="ed-name" className="input" value={editing.name} maxLength={120} required onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+            </div>
+            <div className="env-field">
+              <label htmlFor="ed-email">Email</label>
+              <input id="ed-email" className="input" type="email" value={editing.email} required onChange={(e) => setEditing({ ...editing, email: e.target.value })} />
+            </div>
+            <div className="toolbar" style={{ justifyContent: "flex-end", marginBottom: 0 }}>
+              <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)}>
+                Hủy
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={busy}>
+                Lưu và gửi lại
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {confirmCancel && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Hủy văn bản ký" onMouseDown={(e) => e.target === e.currentTarget && setConfirmCancel(false)}>

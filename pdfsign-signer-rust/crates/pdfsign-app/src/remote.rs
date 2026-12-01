@@ -79,6 +79,8 @@ impl DeepLink {
 
 pub struct CloudJobSource {
     agent: ureq::Agent,
+    /// Same, but 4xx/5xx answers come back as responses so their JSON error is readable.
+    api: ureq::Agent,
     api_base: String,
     access_token: String,
     idempotency_key: String,
@@ -96,6 +98,13 @@ impl CloudJobSource {
         let link = DeepLink::parse(deep_link)?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(60)))
+            .build()
+            .into();
+        // JSON API calls read the body of 4xx answers too, so the user sees the server's
+        // own message ("Chứng thư số không thuộc MST …") instead of "http status: 422".
+        let api: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(60)))
+            .http_status_as_error(false)
             .build()
             .into();
 
@@ -139,18 +148,18 @@ impl CloudJobSource {
             "appVersion": env!("CARGO_PKG_VERSION"),
         })
         .to_string();
-        let mut hs_resp = agent
+        let mut hs_resp = api
             .post(&hs_url)
             .header("Content-Type", "application/json")
             .send(hs_body)
-            .map_err(|e| match e {
-                // The server refuses jobs this app version would draw wrongly.
-                ureq::Error::StatusCode(426) => AppError::remote(
-                    "APP_OUTDATED",
-                    "Cần cập nhật app PDFSign lên bản mới để ký tài liệu này (mẫu chữ ký, nhiều ô hoặc ký nháy). Tải bản mới ở trang chủ rồi bấm Ký lại.",
-                ),
-                other => AppError::Other(format!("handshake failed: {other}")),
-            })?;
+            .map_err(|e| AppError::Other(format!("handshake failed: {e}")))?;
+        // The server refuses jobs this app version would draw wrongly.
+        if hs_resp.status().as_u16() == 426 {
+            return Err(AppError::remote(
+                "APP_OUTDATED",
+                "Cần cập nhật app PDFSign lên bản mới để ký tài liệu này (mẫu chữ ký, nhiều ô hoặc ký nháy). Tải bản mới ở trang chủ rồi bấm Ký lại.",
+            ));
+        }
         let hs: Handshake = read_json(&mut hs_resp)?;
         let resolved = hs
             .api_base
@@ -159,6 +168,7 @@ impl CloudJobSource {
 
         Ok(Self {
             agent,
+            api,
             api_base: resolved,
             access_token: hs.access_token,
             idempotency_key: String::new(),
@@ -201,7 +211,7 @@ impl RemoteJobSource for CloudJobSource {
     fn fetch(&mut self) -> Result<RemoteDocument> {
         let url = format!("{}/api/v1/signer/job", self.api_base);
         let mut resp = self
-            .agent
+            .api
             .get(&url)
             .header("Authorization", &self.auth())
             .call()
@@ -290,7 +300,7 @@ impl RemoteJobSource for CloudJobSource {
         let mut last_err = None;
         for attempt in 0..3u32 {
             match self
-                .agent
+                .api
                 .post(&url)
                 .header("Authorization", &self.auth())
                 .header("Idempotency-Key", &self.idempotency_key)
@@ -300,6 +310,12 @@ impl RemoteJobSource for CloudJobSource {
                 )
                 .send(&body)
             {
+                // Server trouble: try again. Anything else (done, or a refusal such as
+                // LAUNCH_USED / CERT_TAX_MISMATCH with its message) is final.
+                Ok(resp) if resp.status().as_u16() >= 500 => {
+                    last_err = Some(format!("http status: {}", resp.status().as_u16()));
+                    std::thread::sleep(Duration::from_millis(300 * (attempt + 1) as u64));
+                }
                 Ok(mut resp) => {
                     let done: CompletePayload = read_json(&mut resp)?;
                     return Ok(done
@@ -308,20 +324,7 @@ impl RemoteJobSource for CloudJobSource {
                         .unwrap_or_else(|| self.job_id.clone()));
                 }
                 Err(e) => {
-                    let msg = e.to_string();
-                    // Do not retry client errors (LAUNCH_USED, INTEGRITY_FAILED, …).
-                    if msg.contains("4")
-                        && (msg.contains("400")
-                            || msg.contains("401")
-                            || msg.contains("403")
-                            || msg.contains("404")
-                            || msg.contains("409")
-                            || msg.contains("410")
-                            || msg.contains("422"))
-                    {
-                        return Err(AppError::Other(format!("complete failed: {msg}")));
-                    }
-                    last_err = Some(msg);
+                    last_err = Some(e.to_string());
                     std::thread::sleep(Duration::from_millis(300 * (attempt + 1) as u64));
                 }
             }

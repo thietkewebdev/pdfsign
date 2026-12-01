@@ -25,6 +25,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 pub fn router(state: AppState) -> Router {
     let v1 = Router::new()
         .route("/health", get(health::health))
+        .route("/health/ready", get(health::ready))
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
@@ -87,6 +88,12 @@ pub fn router(state: AppState) -> Router {
             get(envelopes::signer_link),
         )
         .route("/envelopes/{env_id}/file", get(envelopes::sender_file))
+        .route("/envelopes/{env_id}/zip", get(envelopes::download_zip))
+        .route("/envelope-contacts", get(envelopes::contacts))
+        .route(
+            "/envelopes/{env_id}/signers/{signer_id}",
+            post(envelopes::update_signer),
+        )
         .route(
             "/account/branding",
             get(envelopes::branding_get).post(envelopes::branding_save),

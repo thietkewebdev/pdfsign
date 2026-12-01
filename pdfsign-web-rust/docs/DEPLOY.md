@@ -147,3 +147,15 @@ from admin → Thanh toán → "Ghi nhận thanh toán".
 ## Health
 
 `GET /api/v1/health` → `{ "ok": true, "protocol": 1, ... }`
+
+## Backup and monitoring
+
+- **Backup**: `deploy/backup.sh` writes a verified `pg_dump` and copies `documents/`,
+  `templates/`, `keys/`, `branding/` into `BACKUP_DIR` (keep it on another disk or a remote
+  mount). Run it nightly from cron; the header of the script has the line. `KEEP_DAYS`
+  (default 14) database dumps are kept; files are never deleted from the backup.
+- **Uptime check**: point a monitor (UptimeRobot, Better Stack…) at
+  `https://pdfsign.vn/api/v1/health/ready`. It answers 200 only when the database responds
+  and the storage directory is writable, 503 otherwise.
+- `RATE_LIMIT_PER_MINUTE` (default 300): requests per client IP per minute.
+- `COOKIE_SECURE=1` must be set in production (Secure cookies and the HSTS header).

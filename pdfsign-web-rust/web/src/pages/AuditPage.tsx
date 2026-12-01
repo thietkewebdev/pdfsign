@@ -40,6 +40,7 @@ const EVENT: Record<string, string> = {
   otp_failed: "Nhập sai mã xác thực",
   job_started: "Mở app PDFSign để ký bằng USB Token",
   signed: "Ký văn bản",
+  signer_changed: "Người gửi đổi người ký",
   signed_file: "Ký một file bằng USB Token",
   cert_rejected: "Từ chối chữ ký: chứng thư không đúng MST",
   expiry_notice: "Nhắc hợp đồng sắp hết hạn",
@@ -257,6 +258,7 @@ export default function AuditPage({ owner }: { owner: boolean }) {
                     {EVENT[ev.event] || ev.event}
                     {ev.event === "signed" && ev.detail?.method ? (ev.detail.method === "digital" ? " (USB Token)" : " (điện tử)") : ""}
                     {ev.event === "signed_file" && typeof ev.detail?.file === "number" ? ` ${ev.detail.file + 1}` : ""}
+                    {ev.event === "signer_changed" && ev.detail?.to ? `: ${ev.detail.from} → ${ev.detail.to}` : ""}
                   </td>
                   <td>{ev.signer || (ev.event === "created" || ev.event === "cancelled" ? e.sender.name : "Hệ thống")}</td>
                   <td>{ev.ip || ""}</td>

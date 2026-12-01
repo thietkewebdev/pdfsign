@@ -10,6 +10,7 @@ import "../envelopes.css";
 /** party: undefined = not chosen yet (filled with a default on the signers step), "" = no party. */
 type Draft = { key: string; name: string; email: string; method: SignMethod; org: string; taxCode: string; jobTitle: string; forOrg: boolean; party?: string; boxes: Box[] };
 type Cc = { key: string; name: string; email: string };
+type Contact = { name: string; email: string; method: SignMethod; org?: string | null; taxCode?: string | null; jobTitle?: string | null };
 type PickedFile = { publicId: string; title: string };
 type Step = 1 | 2 | 3 | 4 | 5;
 
@@ -106,6 +107,7 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
   // People
   const [signers, setSigners] = useState<Draft[]>([newSigner()]);
   const [cc, setCc] = useState<Cc[]>([]);
+  const [contacts, setContacts] = useState<Contact[]>([]);
   // Placement
   const [active, setActive] = useState<string>("");
   const [fileIdx, setFileIdx] = useState(0);
@@ -124,7 +126,10 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
         if (d) addFile(d.publicId, d.title || "Tài liệu");
       })
       .catch(() => setDocs([]));
-    api<{ envelopes: Envelope[] }>("/envelopes?type=hop_dong")
+    api<{ contacts: Contact[] }>("/envelope-contacts")
+      .then((r) => setContacts(r.contacts))
+      .catch(() => setContacts([]));
+    api<{ envelopes: Envelope[] }>("/envelopes?type=hop_dong&limit=200")
       .then((r) => setContracts(r.envelopes.filter((e) => e.status === "completed" || e.status === "in_progress")))
       .catch(() => setContracts([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -171,6 +176,21 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
       [out[i], out[j]] = [out[j], out[i]];
       return out;
     });
+
+  /** Typing or picking the email of someone who signed before fills in the rest. */
+  function setEmail(s: Draft, email: string) {
+    const c = contacts.find((x) => x.email.toLowerCase() === email.trim().toLowerCase());
+    if (!c || s.email.trim().toLowerCase() === c.email.toLowerCase()) return update(s.key, { email });
+    update(s.key, {
+      email: c.email,
+      name: s.name.trim() ? s.name : c.name,
+      method: c.method,
+      forOrg: s.forOrg || !!c.org,
+      org: s.org || c.org || "",
+      taxCode: s.taxCode || c.taxCode || "",
+      jobTitle: s.jobTitle || c.jobTitle || "",
+    });
+  }
 
   const contract = isContract(docType);
   const typeInfo = DOC_TYPES.find((t) => t.id === docType)!;
@@ -515,7 +535,7 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
                 <div className="env-signer-fields">
                   <PartyPicker n={i + 1} docType={docType} value={s.party ?? ""} onChange={(v) => update(s.key, { party: v })} />
                   <input className="input" aria-label={`Họ tên người ký ${i + 1}`} placeholder="Họ tên người ký" value={s.name} onChange={(e) => update(s.key, { name: e.target.value })} />
-                  <input className="input" aria-label={`Email người ký ${i + 1}`} type="email" placeholder="email@congty.vn" value={s.email} onChange={(e) => update(s.key, { email: e.target.value })} />
+                  <input className="input" aria-label={`Email người ký ${i + 1}`} type="email" list="env-contacts" placeholder="email@congty.vn" value={s.email} onChange={(e) => setEmail(s, e.target.value)} />
                   <div className="seg env-method" role="group" aria-label="Cách ký">
                     {(["digital", "electronic"] as SignMethod[]).map((m) => (
                       <button key={m} type="button" className={s.method === m ? "active" : ""} onClick={() => update(s.key, { method: m })}>
@@ -551,6 +571,15 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
               </li>
             ))}
           </ul>
+          <datalist id="env-contacts">
+            {contacts.map((c) => (
+              <option key={c.email} value={c.email}>
+                {c.name}
+                {c.org ? `, ${c.org}` : ""}
+              </option>
+            ))}
+          </datalist>
+          {contacts.length > 0 && <p className="tiny">Gõ email người đã từng ký, PDFSign tự điền tên, công ty và MST.</p>}
           <div className="toolbar">
             <button type="button" className="btn btn-ghost btn-sm" disabled={signers.length >= 10} onClick={() => setSigners((ss) => [...ss, newSigner({ party: nextParty(docType, ss.map((x) => x.party)) })])}>
               + Thêm người ký

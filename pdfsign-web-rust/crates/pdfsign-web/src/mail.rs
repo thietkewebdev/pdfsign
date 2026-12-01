@@ -9,6 +9,7 @@ use crate::state::AppState;
 use serde_json::{json, Value};
 use std::time::Duration;
 
+#[derive(Clone)]
 pub struct Email {
     pub to: String,
     pub subject: String,
@@ -88,7 +89,19 @@ pub async fn send(cfg: &Config, email: Email) -> Result<Option<String>, String> 
 pub fn send_background(state: &AppState, email: Email) {
     let cfg = state.cfg.clone();
     tokio::spawn(async move {
-        let _ = send(&cfg, email).await;
+        // A blip at the mail service must not lose an invite or an OTP notice: try three
+        // times. Refusals (4xx other than 429) are final. Idempotency keys stop duplicates.
+        for wait in [0u64, 3, 20] {
+            if wait > 0 {
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+            }
+            match send(&cfg, email.clone()).await {
+                Ok(_) => return,
+                Err(e) if e.contains("trả lỗi 4") && !e.contains("trả lỗi 429") => return,
+                Err(_) => {}
+            }
+        }
+        tracing::error!(to = %mask(&email.to), tag = email.tag, "mail not sent after 3 attempts");
     });
 }
 
