@@ -149,6 +149,9 @@ struct SignArgs {
     /// Repeat for several pages; adds no extra signature.
     #[arg(long = "initial", value_name = "INITIALS", value_parser = parse_box)]
     initials: Vec<Placement>,
+    /// Show the first box on every page of each file (still one signature per file).
+    #[arg(long)]
+    every_page: bool,
     /// Invisible signature (no box).
     #[arg(long, conflicts_with = "boxes")]
     invisible: bool,
@@ -494,6 +497,7 @@ fn cmd_sign(a: SignArgs) -> Result<()> {
         },
         placements,
         initials: a.initials.clone(),
+        every_page: a.every_page,
         level: a.level,
         tsa_url: a.tsa.clone(),
         reason: a.reason.clone(),

@@ -110,6 +110,9 @@ pub struct SignOptions {
     /// Extra widgets of the same signature ("ký nháy"): one signature, shown on several pages,
     /// drawn with [`StampTemplate::initials`]. Ignored for invisible signatures / timestamps.
     pub initials: Vec<(PageSpec, RectPct)>,
+    /// Draw the extra widgets with the full stamp (same look as the main box) instead of the
+    /// compact initials look. Used for "show the signature on every page".
+    pub initials_full: bool,
 }
 
 impl Default for SignOptions {
@@ -128,6 +131,7 @@ impl Default for SignOptions {
             cert_values: StampValues::default(),
             contents_reserve: None,
             initials: Vec::new(),
+            initials_full: false,
         }
     }
 }
@@ -517,15 +521,32 @@ pub fn prepare(input: &[u8], opts: &SignOptions) -> Result<PreparedPdf> {
         }
         w
     };
-    let set_appearance = |w: &mut Dictionary,
-                          alloc: &mut ObjAlloc,
-                          rect: (f64, f64, f64, f64),
-                          size: (f64, f64),
-                          rotation: i64,
-                          appearance: &AppearanceOptions,
-                          values: &StampValues|
+    // Widgets with the same look, size and rotation share one appearance stream, so a stamp on
+    // each of 100 equal pages embeds its image once, not 100 times.
+    let mut ap_cache: BTreeMap<(bool, i64, i64, i64), ObjectId> = BTreeMap::new();
+    let mut set_appearance = |w: &mut Dictionary,
+                              alloc: &mut ObjAlloc,
+                              rect: (f64, f64, f64, f64),
+                              size: (f64, f64),
+                              rotation: i64,
+                              compact: bool,
+                              appearance: &AppearanceOptions,
+                              values: &StampValues|
      -> Result<()> {
-        let ap_id = build_appearance(alloc, size.0, size.1, rotation, values, appearance)?;
+        let key = (
+            compact,
+            (size.0 * 100.0).round() as i64,
+            (size.1 * 100.0).round() as i64,
+            rotation,
+        );
+        let ap_id = match ap_cache.get(&key) {
+            Some(id) => *id,
+            None => {
+                let id = build_appearance(alloc, size.0, size.1, rotation, values, appearance)?;
+                ap_cache.insert(key, id);
+                id
+            }
+        };
         w.set(
             "Rect",
             Object::Array(
@@ -549,6 +570,7 @@ pub fn prepare(input: &[u8], opts: &SignOptions) -> Result<PreparedPdf> {
             (llx, lly, urx, ury),
             (disp_w, disp_h),
             geom.rotation,
+            false,
             &opts.appearance,
             &values,
         )?;
@@ -562,15 +584,24 @@ pub fn prepare(input: &[u8], opts: &SignOptions) -> Result<PreparedPdf> {
     add_annot(&doc, &mut modified, page_id, widget_id)?;
 
     if multi {
-        let initials_look = opts.appearance.initials();
+        let compact = !opts.initials_full;
+        let initials_look = if compact {
+            opts.appearance.initials()
+        } else {
+            opts.appearance.clone()
+        };
         // Initials use their own short date format unless the caller fixed the time text.
-        let initials_values = StampValues {
-            date: opts.appearance.time_text.clone().unwrap_or_else(|| {
-                signing_time
-                    .format(safe_date_format(&initials_look.template.date_format))
-                    .to_string()
-            }),
-            ..values.clone()
+        let initials_values = if compact {
+            StampValues {
+                date: opts.appearance.time_text.clone().unwrap_or_else(|| {
+                    signing_time
+                        .format(safe_date_format(&initials_look.template.date_format))
+                        .to_string()
+                }),
+                ..values.clone()
+            }
+        } else {
+            values.clone()
         };
         let mut kids = vec![Object::Reference(widget_id)];
         for (spec, rect) in &opts.initials {
@@ -588,6 +619,7 @@ pub fn prepare(input: &[u8], opts: &SignOptions) -> Result<PreparedPdf> {
                 (x1, y1, x2, y2),
                 (w, h),
                 g.rotation,
+                compact,
                 &initials_look,
                 &initials_values,
             )?;

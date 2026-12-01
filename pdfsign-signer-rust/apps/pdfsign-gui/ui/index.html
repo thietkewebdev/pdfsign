@@ -30,100 +30,52 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>
         <span class="label">Cài đặt</span>
       </button>
-      <div class="nav-foot"><strong>PDFSign</strong> · <span id="app-version">v0.3.6</span><br />Offline · Windows</div>
+      <button type="button" class="token-card" id="token-card" title="Dò lại token">
+        <span class="token-dot" id="token-dot"></span>
+        <span class="token-text">
+          <strong id="token-card-title">Đang dò token…</strong>
+          <span id="token-card-sub">Cắm USB Token vào máy</span>
+        </span>
+      </button>
+      <div class="nav-foot">PDFSign <span id="app-version">v0.4.0</span> · ký trên máy, không cần mạng</div>
     </nav>
 
     <div class="app-shell">
       <header class="topbar">
         <h1 class="topbar-title" id="page-title">Ký số</h1>
-        <div class="stepper" id="sign-stepper" hidden>
-          <button type="button" class="step active" data-step="1"><span class="n">1</span><span class="lbl">File</span></button>
-          <span class="step-sep"></span>
-          <button type="button" class="step" data-step="2"><span class="n">2</span><span class="lbl">Vị trí</span></button>
-          <span class="step-sep"></span>
-          <button type="button" class="step" data-step="3"><span class="n">3</span><span class="lbl">Token</span></button>
-          <span class="step-sep"></span>
-          <button type="button" class="step" data-step="4"><span class="n">4</span><span class="lbl">Ký</span></button>
-        </div>
+        <p class="topbar-sub" id="sign-stepper" hidden>Ký một file hoặc cả trăm file bằng một lần nhập PIN</p>
         <div class="topbar-actions" id="topbar-actions"></div>
       </header>
 
       <!-- KÝ SỐ -->
       <section id="view-sign" class="view active">
-        <aside class="panel">
-          <div class="group" data-sign-step="1">
-            <h2 class="group-title">Tài liệu</h2>
-            <div id="drop-files" class="dropzone compact" tabindex="0" role="button">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
-              <strong>Kéo PDF vào đây</strong>
-              <span>hoặc bấm để chọn · <kbd class="kbd">Ctrl+O</kbd></span>
+        <aside class="queue" aria-label="Tài liệu cần ký">
+          <header class="queue-head">
+            <h2>Tài liệu <span class="count" id="file-count" hidden>0</span></h2>
+            <div class="queue-tools">
+              <button id="add-files" class="primary sm" type="button" title="Thêm file PDF (Ctrl+O)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>File
+              </button>
+              <button id="add-folder" class="sm" type="button" title="Thêm mọi PDF trong một thư mục">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>Thư mục
+              </button>
+              <button id="clear-files" class="icon-btn quiet" type="button" title="Bỏ hết file" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+              </button>
             </div>
-            <div class="row">
-              <button id="add-files" class="primary" type="button">Thêm file</button>
-              <button id="clear-files" class="ghost" type="button">Xoá hết</button>
-            </div>
-            <ul id="file-list" class="file-list"></ul>
+          </header>
+          <div class="queue-filter" id="queue-filter" hidden>
+            <button type="button" class="active" data-filter="all">Tất cả</button>
+            <button type="button" data-filter="ok">Đã ký <span id="count-ok">0</span></button>
+            <button type="button" data-filter="err">Chưa ký <span id="count-err">0</span></button>
           </div>
-
-          <div class="group" data-sign-step="2">
-            <h2 class="group-title">Ô chữ ký</h2>
-            <ul id="box-list" class="box-list"></ul>
-            <label class="check" for="last-page-rule"><input id="last-page-rule" type="checkbox" checked /> Trang cuối áp dụng mọi file</label>
+          <div id="drop-files" class="dropzone queue-drop" tabindex="0" role="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
+            <strong>Kéo PDF hoặc cả thư mục vào đây</strong>
+            <span>Một file hay vài trăm file đều được. <kbd class="kbd">Ctrl+O</kbd> để chọn file</span>
           </div>
-
-          <div class="group" data-sign-step="3">
-            <h2 class="group-title">Token</h2>
-            <div class="row">
-              <button id="scan-tokens" type="button">Dò token</button>
-              <button id="pick-module" class="ghost" type="button" title="Chọn driver PKCS#11">Driver…</button>
-            </div>
-            <label class="field">Token
-              <select id="token-select" disabled><option value="">Chưa dò</option></select>
-            </label>
-            <label class="field">Chứng thư
-              <select id="cert-select" disabled><option value="">—</option></select>
-            </label>
-          </div>
-
-          <div class="group" data-sign-step="3">
-            <h2 class="group-title">Tuỳ chọn</h2>
-            <div class="grid2">
-              <label class="field">Mẫu
-                <select id="template-select"></select>
-              </label>
-              <label class="field">Mức ký
-                <select id="level-select">
-                  <option value="B-B">B-B</option>
-                  <option value="B-T">B-T</option>
-                  <option value="B-LT">B-LT</option>
-                  <option value="B-LTA">B-LTA</option>
-                </select>
-              </label>
-            </div>
-            <label class="field">TSA
-              <select id="tsa-select"></select>
-            </label>
-            <div class="grid2">
-              <label class="field">Lý do<input id="reason" type="text" placeholder="Phê duyệt" /></label>
-              <label class="field">Nơi ký<input id="location" type="text" placeholder="Hà Nội" /></label>
-            </div>
-            <div class="grid2">
-              <label class="field">Thư mục lưu
-                <div class="row tight">
-                  <input id="out-dir" type="text" placeholder="Cùng thư mục gốc" readonly />
-                  <button id="pick-out-dir" class="ghost" type="button">…</button>
-                </div>
-              </label>
-              <label class="field">Hậu tố<input id="suffix" type="text" /></label>
-            </div>
-          </div>
-
-          <div class="group sign-action sticky-sign" data-sign-step="4">
-            <button id="sign-btn" class="primary big" type="button" disabled>Ký số</button>
-            <div id="progress" class="progress" hidden><div class="bar"></div><span></span></div>
-            <p id="sign-status" class="status"></p>
-            <ul id="results" class="results"></ul>
-          </div>
+          <ul id="file-list" class="queue-list"></ul>
+          <footer class="queue-foot" id="queue-foot" hidden></footer>
         </aside>
 
         <main class="viewer-wrap">
@@ -142,15 +94,88 @@
           </div>
           <div class="viewer-body">
             <div id="thumb-rail" class="thumb-rail" hidden></div>
-            <div id="viewer" class="viewer">
-              <div class="empty-state">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>
-                <strong>Chọn file PDF để bắt đầu</strong>
-                <span>Kéo thả hoặc bấm Thêm file</span>
-              </div>
-            </div>
+            <div id="viewer" class="viewer"></div>
           </div>
         </main>
+
+        <aside class="inspector" aria-label="Thiết lập chữ ký">
+          <div class="inspector-scroll">
+            <section class="card-sec">
+              <h2>Chữ ký</h2>
+              <label class="field">Mẫu chữ ký
+                <select id="template-select"></select>
+              </label>
+              <div class="field">Hiện chữ ký ở
+                <div class="seg" id="page-mode" role="group" aria-label="Hiện chữ ký ở">
+                  <button type="button" class="active" data-mode="one">Một trang</button>
+                  <button type="button" data-mode="every">Mọi trang</button>
+                </div>
+              </div>
+              <p class="hint" id="page-mode-hint"></p>
+              <ul id="box-list" class="box-list"></ul>
+              <label class="check" for="last-page-rule" id="last-page-wrap"><input id="last-page-rule" type="checkbox" checked /> Ô ở trang cuối luôn nằm trang cuối của từng file</label>
+            </section>
+
+            <section class="card-sec">
+              <h2>USB Token</h2>
+              <label class="field">Token
+                <select id="token-select" disabled><option value="">Chưa dò</option></select>
+              </label>
+              <label class="field">Chứng thư số
+                <select id="cert-select" disabled><option value="">—</option></select>
+              </label>
+              <div class="row">
+                <button id="scan-tokens" class="sm" type="button">Dò lại token</button>
+                <button id="pick-module" class="sm ghost" type="button" title="Chọn file driver PKCS#11 của token">Chọn driver…</button>
+              </div>
+            </section>
+
+            <section class="card-sec">
+              <h2>Lưu file đã ký</h2>
+              <label class="field">Thư mục lưu
+                <div class="row tight">
+                  <input id="out-dir" type="text" placeholder="Cạnh file gốc" readonly />
+                  <button id="pick-out-dir" class="ghost" type="button">Chọn</button>
+                </div>
+              </label>
+              <label class="field">Thêm vào tên file<input id="suffix" type="text" /></label>
+            </section>
+
+            <details class="card-sec adv">
+              <summary><h2>Nâng cao</h2><span class="adv-sum" id="adv-sum"></span></summary>
+              <div class="grid2">
+                <label class="field">Mức ký
+                  <select id="level-select">
+                    <option value="B-B">B-B</option>
+                    <option value="B-T">B-T</option>
+                    <option value="B-LT">B-LT</option>
+                    <option value="B-LTA">B-LTA</option>
+                  </select>
+                </label>
+                <label class="field">Dấu thời gian
+                  <select id="tsa-select"></select>
+                </label>
+              </div>
+              <div class="grid2">
+                <label class="field">Lý do<input id="reason" type="text" placeholder="Phê duyệt" /></label>
+                <label class="field">Nơi ký<input id="location" type="text" placeholder="Hà Nội" /></label>
+              </div>
+            </details>
+          </div>
+
+          <footer class="sign-bar">
+            <ul class="ready" id="ready-list"></ul>
+            <button id="sign-btn" class="primary big" type="button" disabled>Ký số</button>
+            <p id="sign-status" class="status"></p>
+          </footer>
+        </aside>
+
+        <div class="drop-veil" id="drop-veil" hidden>
+          <div>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
+            <strong>Thả vào để thêm file cần ký</strong>
+          </div>
+        </div>
       </section>
 
       <!-- MẪU CHỮ KÝ -->
@@ -281,21 +306,53 @@
       </section>
     </div>
 
-    <!-- PIN modal -->
+    <!-- PIN -->
     <div id="pin-modal" class="modal-backdrop" hidden>
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+      <div class="modal pin-modal" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+        <span class="modal-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        </span>
         <h2 id="pin-title">Nhập mã PIN</h2>
-        <label class="field">Mã PIN token
-          <input id="pin" type="password" autocomplete="off" placeholder="••••••" />
-        </label>
+        <p class="modal-sub" id="pin-sub"></p>
+        <div class="pin-field">
+          <input id="pin" type="password" autocomplete="off" placeholder="Mã PIN của token" aria-label="Mã PIN của token" />
+          <button id="pin-eye" class="icon-btn quiet" type="button" title="Hiện mã PIN" aria-label="Hiện mã PIN">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+        <p class="pin-error" id="pin-error" role="alert" hidden></p>
+        <p class="hint">PIN chỉ dùng cho lần ký này, PDFSign không lưu lại.</p>
         <div class="modal-actions">
-          <button id="pin-cancel" class="ghost" type="button">Huỷ</button>
+          <button id="pin-cancel" class="ghost" type="button">Hủy</button>
           <button id="pin-confirm" class="primary" type="button">Ký</button>
         </div>
       </div>
     </div>
 
-    <!-- Hidden pin field kept for compatibility if needed -->
+    <!-- Đang ký / kết quả -->
+    <div id="run-modal" class="modal-backdrop" hidden>
+      <div class="modal run-modal" role="dialog" aria-modal="true" aria-labelledby="run-title">
+        <div class="run-ring" id="run-ring">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="track" cx="60" cy="60" r="52" />
+            <circle class="arc" id="run-arc" cx="60" cy="60" r="52" />
+            <path class="tick" d="M40 62l14 14 27-30" />
+            <path class="cross" d="M60 38v30M60 80v2" />
+          </svg>
+          <div class="run-num"><b id="run-done">0</b><span id="run-total">/ 0</span></div>
+        </div>
+        <h2 id="run-title">Đang ký…</h2>
+        <p class="modal-sub" id="run-sub"></p>
+        <dl class="run-stats" id="run-stats">
+          <div><dt>Đã chạy</dt><dd id="run-elapsed">0 giây</dd></div>
+          <div><dt>Còn khoảng</dt><dd id="run-eta">—</dd></div>
+          <div><dt>Lỗi</dt><dd id="run-errs">0</dd></div>
+        </dl>
+        <ul class="run-errors" id="run-errors" hidden></ul>
+        <div class="modal-actions" id="run-actions"></div>
+      </div>
+    </div>
+
     <input id="pin-legacy" type="hidden" />
 
     <div id="toast" class="toast" hidden></div>

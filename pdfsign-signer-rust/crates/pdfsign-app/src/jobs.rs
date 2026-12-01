@@ -66,6 +66,10 @@ pub struct SignJob {
     /// signatures are created.
     #[serde(default)]
     pub initials: Vec<Placement>,
+    /// Show the first signature box at the same position on every page of each file: still one
+    /// signature (one token operation), with one widget per page.
+    #[serde(default)]
+    pub every_page: bool,
     pub level: PadesLevel,
     pub tsa_url: Option<String>,
     pub reason: Option<String>,
@@ -85,6 +89,23 @@ pub struct FileResult {
     pub level: Option<String>,
     pub warnings: Vec<String>,
     pub error: Option<String>,
+    /// Time spent on this file, in milliseconds.
+    #[serde(default)]
+    pub millis: u64,
+}
+
+/// What [`run_job_with`] reports while it works.
+pub enum JobEvent<'a> {
+    Start {
+        index: usize,
+        total: usize,
+        input: &'a Path,
+    },
+    Done {
+        index: usize,
+        total: usize,
+        result: &'a FileResult,
+    },
 }
 
 pub fn output_path(spec: &OutputSpec, input: &Path, overwrite: bool) -> PathBuf {
@@ -155,18 +176,30 @@ pub fn sign_bytes(
         added = 1;
     }
     for (i, p) in job.placements.iter().enumerate() {
-        let initials = if i == 0 {
-            job.initials
-                .iter()
-                .map(|q| (q.page_spec(), q.rect()))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut initials: Vec<(PageSpec, RectPct)> = Vec::new();
+        let mut initials_full = false;
+        if i == 0 {
+            if job.every_page {
+                let pages = pdfsign_core::sign::page_count(&pdf)? as u32;
+                let own = if p.page == 0 { pages } else { p.page };
+                initials = (1..=pages)
+                    .filter(|n| *n != own)
+                    .map(|n| (PageSpec::Number(n), p.rect()))
+                    .collect();
+                initials_full = true;
+            } else {
+                initials = job
+                    .initials
+                    .iter()
+                    .map(|q| (q.page_spec(), q.rect()))
+                    .collect();
+            }
+        }
         let opts = SignOptions {
             page: p.page_spec(),
             rect: p.rect(),
             initials,
+            initials_full,
             ..base.clone()
         };
         pdf = sign_pdf(&pdf, &opts, signer, sig_tsa)?;
@@ -228,9 +261,55 @@ pub fn run_job(
     mut progress: impl FnMut(usize, usize, &Path),
 ) -> Vec<FileResult> {
     let total = job.inputs.len();
-    let mut results = Vec::with_capacity(total);
+    let results = run_job_with(job, appearance, signer, tsa, http, |ev| {
+        if let JobEvent::Start {
+            index,
+            total,
+            input,
+        } = ev
+        {
+            progress(index, total, input);
+        }
+        true
+    });
+    progress(total, total, Path::new(""));
+    results
+}
+
+/// Like [`run_job`], reporting each file as it starts and finishes. Return `false` from
+/// `on_event` to stop: files not yet signed are reported as skipped.
+pub fn run_job_with(
+    job: &SignJob,
+    appearance: &AppearanceOptions,
+    signer: &mut dyn RawSigner,
+    tsa: Option<&dyn Timestamper>,
+    http: Option<&dyn Http>,
+    mut on_event: impl FnMut(JobEvent) -> bool,
+) -> Vec<FileResult> {
+    let total = job.inputs.len();
+    let mut results: Vec<FileResult> = Vec::with_capacity(total);
+    let skipped = |input: &PathBuf, why: &str| FileResult {
+        input: input.clone(),
+        output: None,
+        ok: false,
+        signatures: 0,
+        level: None,
+        warnings: Vec::new(),
+        error: Some(why.into()),
+        millis: 0,
+    };
     for (i, input) in job.inputs.iter().enumerate() {
-        progress(i, total, input);
+        if !on_event(JobEvent::Start {
+            index: i,
+            total,
+            input,
+        }) {
+            for rest in &job.inputs[i..] {
+                results.push(skipped(rest, "đã dừng theo yêu cầu"));
+            }
+            break;
+        }
+        let started = std::time::Instant::now();
         let res = std::fs::read(input)
             .map_err(AppError::from)
             .and_then(|bytes| {
@@ -252,6 +331,7 @@ pub fn run_job(
                 level: Some(level.as_str().into()),
                 warnings,
                 error: None,
+                millis: started.elapsed().as_millis() as u64,
             },
             Err(e) => FileResult {
                 input: input.clone(),
@@ -261,7 +341,13 @@ pub fn run_job(
                 level: None,
                 warnings: Vec::new(),
                 error: Some(e.to_string()),
+                millis: started.elapsed().as_millis() as u64,
             },
+        });
+        on_event(JobEvent::Done {
+            index: i,
+            total,
+            result: results.last().expect("just pushed"),
         });
         // A token error (PIN, removed token) will fail every remaining file the same way.
         if let Some(err) = results.last().and_then(|r| r.error.as_deref()) {
@@ -270,21 +356,12 @@ pub fn run_job(
                 .any(|p| err.contains(p))
             {
                 for rest in &job.inputs[i + 1..] {
-                    results.push(FileResult {
-                        input: rest.clone(),
-                        output: None,
-                        ok: false,
-                        signatures: 0,
-                        level: None,
-                        warnings: Vec::new(),
-                        error: Some("bỏ qua do lỗi token ở file trước".into()),
-                    });
+                    results.push(skipped(rest, "bỏ qua do lỗi token ở file trước"));
                 }
                 break;
             }
         }
     }
-    progress(total, total, Path::new(""));
     results
 }
 

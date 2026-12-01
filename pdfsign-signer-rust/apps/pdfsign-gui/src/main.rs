@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use pdfsign_app::jobs::{run_job, FileResult, SignJob};
+use pdfsign_app::jobs::{run_job_with, FileResult, JobEvent, SignJob};
 use pdfsign_app::remote::run_remote_job_with_api;
 use pdfsign_app::settings::{config_dir, Settings};
 use pdfsign_app::templates::{ImageSlot, TemplateStore};
@@ -15,9 +15,13 @@ use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
+
+/// Set by `cancel_sign`: the running batch stops before its next file.
+static CANCEL_SIGN: AtomicBool = AtomicBool::new(false);
 
 /// Deep links that arrived before the webview subscribed to `deep-link`.
 static PENDING_DEEP_LINK: Mutex<Option<String>> = Mutex::new(None);
@@ -325,7 +329,9 @@ fn template_preview(
         issuer: "CA mẫu".into(),
         serial: "0123ABCD".into(),
         date: now
-            .format(pdfsign_core::appearance::safe_date_format(&template.date_format))
+            .format(pdfsign_core::appearance::safe_date_format(
+                &template.date_format,
+            ))
             .to_string(),
         reason: "Phê duyệt".into(),
         location: "Hà Nội".into(),
@@ -351,6 +357,125 @@ struct Progress {
     done: usize,
     total: usize,
     current: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileDone {
+    index: usize,
+    total: usize,
+    result: FileResult,
+}
+
+/// Ask the running batch to stop; the file being signed is finished first.
+#[tauri::command]
+fn cancel_sign() {
+    CANCEL_SIGN.store(true, Ordering::SeqCst);
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileInfo {
+    path: PathBuf,
+    pages: usize,
+    size: u64,
+    /// Signatures already in the file.
+    signatures: usize,
+    error: Option<String>,
+}
+
+/// Page count, size and existing signatures of each PDF, for the file queue.
+#[tauri::command]
+async fn inspect_files(paths: Vec<PathBuf>) -> UiResult<Vec<FileInfo>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .map(|path| match std::fs::read(&path) {
+                Ok(bytes) => {
+                    let pages = pdfsign_core::page_count(&bytes);
+                    FileInfo {
+                        size: bytes.len() as u64,
+                        signatures: pdfsign_core::ltv::signature_contents(&bytes)
+                            .map(|s| s.len())
+                            .unwrap_or(0),
+                        error: pages.as_ref().err().map(|e| e.to_string()),
+                        pages: pages.unwrap_or(0),
+                        path,
+                    }
+                }
+                Err(e) => FileInfo {
+                    path,
+                    pages: 0,
+                    size: 0,
+                    signatures: 0,
+                    error: Some(e.to_string()),
+                },
+            })
+            .collect()
+    })
+    .await
+    .map_err(ui_err)
+}
+
+/// PDF files in a folder (and its subfolders when `recursive`), sorted by path. Capped at 2000.
+#[tauri::command]
+async fn list_pdfs(dir: PathBuf, recursive: bool) -> UiResult<Vec<PathBuf>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::new();
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if recursive {
+                        stack.push(p);
+                    }
+                } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pdf")) {
+                    out.push(p);
+                }
+            }
+        }
+        out.sort();
+        out.truncate(2000);
+        out
+    })
+    .await
+    .map_err(ui_err)
+}
+
+/// Save the batch result as a CSV file Excel opens directly (UTF-8 with BOM).
+#[tauri::command]
+fn save_report(path: PathBuf, results: Vec<ReportRow>) -> UiResult<()> {
+    let cell = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let mut csv =
+        String::from("\u{feff}File gốc,Kết quả,File đã ký,Mức ký,Thời gian (giây),Ghi chú\r\n");
+    for r in results {
+        csv.push_str(&format!(
+            "{},{},{},{},{:.1},{}\r\n",
+            cell(&r.input),
+            if r.ok { "Đã ký" } else { "Lỗi" },
+            cell(r.output.as_deref().unwrap_or("")),
+            cell(r.level.as_deref().unwrap_or("")),
+            r.millis as f64 / 1000.0,
+            cell(r.error.as_deref().unwrap_or("")),
+        ));
+    }
+    std::fs::write(path, csv).map_err(ui_err)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportRow {
+    input: String,
+    output: Option<String>,
+    ok: bool,
+    level: Option<String>,
+    error: Option<String>,
+    #[serde(default)]
+    millis: u64,
 }
 
 #[tauri::command]
@@ -380,23 +505,52 @@ async fn sign_job(app: tauri::AppHandle, req: SignRequest) -> UiResult<Vec<FileR
             .filter(|u| !u.trim().is_empty())
             .map(HttpTimestamper::new);
         let http = UreqHttp::default();
-        Ok(run_job(
+        CANCEL_SIGN.store(false, Ordering::SeqCst);
+        let results = run_job_with(
             &req.job,
             &appearance,
             &mut signer,
             tsa.as_ref().map(|t| t as &dyn Timestamper),
             Some(&http),
-            |done, total, current| {
-                let _ = app.emit(
-                    "sign-progress",
-                    Progress {
-                        done,
-                        total,
-                        current: current.display().to_string(),
-                    },
-                );
+            |ev| match ev {
+                JobEvent::Start {
+                    index,
+                    total,
+                    input,
+                } => {
+                    if CANCEL_SIGN.load(Ordering::SeqCst) {
+                        return false;
+                    }
+                    let _ = app.emit(
+                        "sign-progress",
+                        Progress {
+                            done: index,
+                            total,
+                            current: input.display().to_string(),
+                        },
+                    );
+                    true
+                }
+                JobEvent::Done {
+                    index,
+                    total,
+                    result,
+                } => {
+                    let _ = app.emit(
+                        "sign-file",
+                        FileDone {
+                            index,
+                            total,
+                            result: result.clone(),
+                        },
+                    );
+                    true
+                }
             },
-        ))
+        );
+        let ok = results.iter().filter(|r| r.ok).count();
+        support_log(&format!("sign_job: {ok}/{} files signed", results.len()));
+        Ok(results)
     })
     .await
     .map_err(ui_err)?
@@ -595,7 +749,11 @@ fn main() {
             web_sign,
             verify,
             test_tsa,
-            page_count
+            page_count,
+            cancel_sign,
+            inspect_files,
+            list_pdfs,
+            save_report
         ])
         .run(tauri::generate_context!())
         .expect("error while running PDFSign");

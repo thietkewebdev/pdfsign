@@ -380,6 +380,7 @@ pub fn run_remote_job_with_api(
         },
         placements: doc.placements,
         initials: doc.initials,
+        every_page: false,
         level,
         tsa_url: None,
         reason: None,

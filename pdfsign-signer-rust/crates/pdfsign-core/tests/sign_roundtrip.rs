@@ -201,3 +201,42 @@ fn initials_are_widgets_of_one_signature() {
         qpdf_check(&out, "initials");
     }
 }
+
+#[test]
+fn full_stamp_on_every_page_is_one_signature_and_one_appearance() {
+    let rect = RectPct {
+        x: 0.6,
+        y: 0.05,
+        w: 0.3,
+        h: 0.1,
+    };
+    let opts = SignOptions {
+        page: PageSpec::Last,
+        rect,
+        initials: (1..=11).map(|n| (PageSpec::Number(n), rect)).collect(),
+        initials_full: true,
+        appearance: AppearanceOptions {
+            signature_image: Some(red_dot_png()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let out = sign_file("sample-12p.pdf", &opts);
+    let reports = verify_pdf(&out).unwrap();
+    assert_eq!(reports.len(), 1, "every page is still one signature");
+    assert!(reports[0].is_intact() && reports[0].covers_whole_file);
+    assert_eq!(widget_counts(&out), (vec![1; 12], 12));
+    // All pages have the same size, so every widget points at the same appearance stream.
+    let doc = lopdf::Document::load_mem(&out).unwrap();
+    let mut aps = std::collections::BTreeSet::new();
+    for obj in doc.objects.values() {
+        if let Ok(d) = obj.as_dict() {
+            if d.get(b"Subtype").and_then(|s| s.as_name()).ok() == Some(b"Widget".as_slice()) {
+                let ap = d.get(b"AP").unwrap().as_dict().unwrap();
+                aps.insert(ap.get(b"N").unwrap().as_reference().unwrap());
+            }
+        }
+    }
+    assert_eq!(aps.len(), 1, "equal pages must share the appearance");
+    qpdf_check(&out, "every-page");
+}
