@@ -27,11 +27,19 @@ pub struct Actor {
 impl Actor {
     /// An automated actor (e.g. the SePay webhook) for the audit log.
     pub fn system(name: &str) -> Self {
-        Actor { id: None, email: name.into(), ip: String::new() }
+        Actor {
+            id: None,
+            email: name.into(),
+            ip: String::new(),
+        }
     }
 }
 
-pub(crate) async fn require_admin(state: &AppState, jar: &CookieJar, headers: &HeaderMap) -> AppResult<Actor> {
+pub(crate) async fn require_admin(
+    state: &AppState,
+    jar: &CookieJar,
+    headers: &HeaderMap,
+) -> AppResult<Actor> {
     let ip = crate::guest::client_ip(headers);
     if let Some(token) = &state.cfg.admin_token {
         let bearer = headers
@@ -609,10 +617,16 @@ pub async fn set_user_limits(
     Json(body): Json<LimitsBody>,
 ) -> AppResult<Json<Value>> {
     let actor = require_admin(&state, &jar, &headers).await?;
-    if body.file_quota.is_some_and(|v| !(0..=1_000_000).contains(&v)) {
+    if body
+        .file_quota
+        .is_some_and(|v| !(0..=1_000_000).contains(&v))
+    {
         return Err(AppError::bad("Số file mỗi tháng từ 0 đến 1.000.000"));
     }
-    if body.storage_mb.is_some_and(|v| !(0..=10_000_000).contains(&v)) {
+    if body
+        .storage_mb
+        .is_some_and(|v| !(0..=10_000_000).contains(&v))
+    {
         return Err(AppError::bad("Dung lượng không hợp lệ"));
     }
     let (id, email, _, _) = load_user(&state, &user_id).await?;
@@ -745,7 +759,13 @@ pub async fn document_versions(
     Path(public_id): Path<String>,
 ) -> AppResult<Json<Value>> {
     require_admin(&state, &jar, &headers).await?;
-    type DocRow = (String, Option<String>, String, Option<DateTime<Utc>>, Option<String>);
+    type DocRow = (
+        String,
+        Option<String>,
+        String,
+        Option<DateTime<Utc>>,
+        Option<String>,
+    );
     let doc: Option<DocRow> = sqlx::query_as(
         r#"SELECT d.id, d.title, d.status, d.purged_at, u.email FROM documents d
            LEFT JOIN users u ON u.id = d.user_id WHERE d.public_id = $1"#,
@@ -756,7 +776,13 @@ pub async fn document_versions(
     let Some((doc_id, title, status, purged, owner)) = doc else {
         return Err(AppError::not_found("Không tìm thấy tài liệu"));
     };
-    type VerRow = (i32, i32, DateTime<Utc>, Option<String>, Option<DateTime<Utc>>);
+    type VerRow = (
+        i32,
+        i32,
+        DateTime<Utc>,
+        Option<String>,
+        Option<DateTime<Utc>>,
+    );
     let rows: Vec<VerRow> = sqlx::query_as(
         r#"SELECT v.version, v.size_bytes, v.created_at,
                   (SELECT j.cert_meta_json FROM signing_jobs j WHERE j.output_version_id = v.id LIMIT 1),
@@ -780,7 +806,9 @@ pub async fn document_versions(
             json!({ "version": v, "sizeBytes": size, "createdAt": at.to_rfc3339(), "signed": v > 1 || signed_at.is_some(), "signer": signer, "signedAt": ts(signed_at) })
         })
         .collect();
-    Ok(Json(json!({ "publicId": public_id, "title": title, "ownerEmail": owner, "gone": gone, "versions": versions })))
+    Ok(Json(
+        json!({ "publicId": public_id, "title": title, "ownerEmail": owner, "gone": gone, "versions": versions }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -810,7 +838,11 @@ pub async fn document_file(
         return Err(AppError::not_found("Không tìm thấy tài liệu"));
     };
     if purged.is_some() || status != "ACTIVE" {
-        return Err(AppError::coded(StatusCode::GONE, "DOCUMENT_EXPIRED", "File đã bị xóa khỏi máy chủ"));
+        return Err(AppError::coded(
+            StatusCode::GONE,
+            "DOCUMENT_EXPIRED",
+            "File đã bị xóa khỏi máy chủ",
+        ));
     }
     let row: Option<(i32, String)> = sqlx::query_as(
         r#"SELECT version, storage_key FROM document_versions WHERE document_id = $1
@@ -825,22 +857,62 @@ pub async fn document_file(
     };
     let bytes = state.storage.read(&key).await?;
     let label = title.clone().unwrap_or_else(|| public_id.clone());
-    audit(&state, &actor, "document.view", "document", &public_id, &label, json!({ "version": version, "download": q.download == Some(1) })).await;
+    audit(
+        &state,
+        &actor,
+        "document.view",
+        "document",
+        &public_id,
+        &label,
+        json!({ "version": version, "download": q.download == Some(1) }),
+    )
+    .await;
     // ASCII fallback name + RFC 5987 UTF-8 name for Vietnamese titles.
     let base = label.trim_end_matches(".pdf").trim_end_matches(".PDF");
-    let utf8_name = format!("{base}{}.pdf", if version > 1 { format!("-v{version}") } else { String::new() });
-    let ascii: String = utf8_name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
-    let encoded = url::form_urlencoded::byte_serialize(utf8_name.as_bytes()).collect::<String>().replace('+', "%20");
+    let utf8_name = format!(
+        "{base}{}.pdf",
+        if version > 1 {
+            format!("-v{version}")
+        } else {
+            String::new()
+        }
+    );
+    let ascii: String = utf8_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let encoded = url::form_urlencoded::byte_serialize(utf8_name.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20");
     let disposition = format!(
         "{}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}",
-        if q.download == Some(1) { "attachment" } else { "inline" }
+        if q.download == Some(1) {
+            "attachment"
+        } else {
+            "inline"
+        }
     );
     Ok((
         [
-            (axum::http::header::CONTENT_TYPE, "application/pdf".to_string()),
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/pdf".to_string(),
+            ),
             (axum::http::header::CONTENT_DISPOSITION, disposition),
-            (axum::http::header::CACHE_CONTROL, "private, no-store".to_string()),
-            (axum::http::HeaderName::from_static("x-content-type-options"), "nosniff".to_string()),
+            (
+                axum::http::header::CACHE_CONTROL,
+                "private, no-store".to_string(),
+            ),
+            (
+                axum::http::HeaderName::from_static("x-content-type-options"),
+                "nosniff".to_string(),
+            ),
         ],
         bytes,
     )
@@ -1091,6 +1163,15 @@ pub async fn run_maintenance(
 ) -> AppResult<Json<Value>> {
     let actor = require_admin(&state, &jar, &headers).await?;
     let r = crate::retention::run_maintenance(&state).await?;
-    audit(&state, &actor, "maintenance.run", "system", "", "", r.clone()).await;
+    audit(
+        &state,
+        &actor,
+        "maintenance.run",
+        "system",
+        "",
+        "",
+        r.clone(),
+    )
+    .await;
     Ok(Json(r))
 }

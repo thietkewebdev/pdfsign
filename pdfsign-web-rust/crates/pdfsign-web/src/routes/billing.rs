@@ -49,7 +49,16 @@ pub async fn me_or_anon_quota(
 
 /// The signed-in user's own payments (receipts), newest first.
 pub async fn my_payments(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
-    type PaymentRow = (String, i64, String, String, i32, String, Option<String>, chrono::DateTime<chrono::Utc>);
+    type PaymentRow = (
+        String,
+        i64,
+        String,
+        String,
+        i32,
+        String,
+        Option<String>,
+        chrono::DateTime<chrono::Utc>,
+    );
     let rows: Vec<PaymentRow> = sqlx::query_as(
         r#"SELECT id, amount_vnd, plan, plan_period, months, method, reference, paid_at
                FROM payments WHERE user_id = $1 ORDER BY paid_at DESC LIMIT 50"#,

@@ -331,7 +331,7 @@ pub async fn callback(
     if is_new {
         crate::mail::send_background(
             &state,
-            crate::mail::welcome(&state.cfg, &email, profile.name.as_deref()),
+            crate::mail::welcome(&state.cfg, &email, profile.name.as_deref(), None),
         );
     }
     (jar, Redirect::to(&next)).into_response()

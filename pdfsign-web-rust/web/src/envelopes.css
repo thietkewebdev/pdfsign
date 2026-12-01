@@ -418,3 +418,4 @@
 .sr-party b { color: #be123c; }
 @media (max-width: 900px) { .env-signer-fields { grid-template-columns: 1fr 1fr; } .env-party { grid-column: 1 / -1; } }
 @media (max-width: 560px) { .env-signer-fields { grid-template-columns: 1fr; } }
+.env-more { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 13.5px; }

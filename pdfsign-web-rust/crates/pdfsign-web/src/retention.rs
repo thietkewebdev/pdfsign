@@ -117,7 +117,13 @@ pub async fn notify_file_grace(state: &AppState) -> anyhow::Result<usize> {
     sqlx::query("UPDATE users SET files_delete_after = NULL, files_notice_stage = NULL WHERE files_delete_after <= NOW()")
         .execute(&state.db)
         .await?;
-    type Row = (String, String, Option<String>, chrono::DateTime<chrono::Utc>, Option<String>);
+    type Row = (
+        String,
+        String,
+        Option<String>,
+        chrono::DateTime<chrono::Utc>,
+        Option<String>,
+    );
     let rows: Vec<Row> = sqlx::query_as(
         r#"SELECT id, email, name, files_delete_after, files_notice_stage FROM users
            WHERE files_delete_after IS NOT NULL AND plan = 'free' AND NOT is_disabled
@@ -132,9 +138,27 @@ pub async fn notify_file_grace(state: &AppState) -> anyhow::Result<usize> {
         let final_notice = stage.as_deref() == Some("ended")
             || when <= chrono::Utc::now() + chrono::Duration::days(7);
         let (msg, next) = if final_notice {
-            (crate::mail::files_deleting_soon(&state.cfg, &email, name.as_deref(), &crate::mail::vn_date(when), &format!("{id}-{}", when.timestamp())), "final")
+            (
+                crate::mail::files_deleting_soon(
+                    &state.cfg,
+                    &email,
+                    name.as_deref(),
+                    &crate::mail::vn_date(when),
+                    &format!("{id}-{}", when.timestamp()),
+                ),
+                "final",
+            )
         } else {
-            (crate::mail::plan_ended(&state.cfg, &email, name.as_deref(), &crate::mail::vn_date(when), &format!("{id}-{}", when.timestamp())), "ended")
+            (
+                crate::mail::plan_ended(
+                    &state.cfg,
+                    &email,
+                    name.as_deref(),
+                    &crate::mail::vn_date(when),
+                    &format!("{id}-{}", when.timestamp()),
+                ),
+                "ended",
+            )
         };
         if crate::mail::send(&state.cfg, msg).await.is_ok() {
             sqlx::query("UPDATE users SET files_notice_stage = $2 WHERE id = $1")
@@ -232,6 +256,8 @@ pub async fn run_maintenance(state: &AppState) -> anyhow::Result<serde_json::Val
     let notices = notify_file_grace(state).await?;
     let purged = purge_expired(state).await?;
     let (env_expired, env_reminded) = crate::routes::envelopes::housekeeping(state).await?;
-    Ok(serde_json::json!({ "plansExpired": expired, "graceNotices": notices, "purged": purged,
-        "requestsExpired": env_expired, "requestsReminded": env_reminded }))
+    Ok(
+        serde_json::json!({ "plansExpired": expired, "graceNotices": notices, "purged": purged,
+        "requestsExpired": env_expired, "requestsReminded": env_reminded }),
+    )
 }

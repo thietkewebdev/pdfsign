@@ -120,7 +120,8 @@ pub async fn finish(
     .bind(&user.0.id)
     .fetch_optional(&state.db)
     .await?;
-    let (part_key, title, status) = row.ok_or_else(|| AppError::not_found("Không tìm thấy phiên tải lên"))?;
+    let (part_key, title, status) =
+        row.ok_or_else(|| AppError::not_found("Không tìm thấy phiên tải lên"))?;
     if status != "open" {
         return Err(AppError::bad("File đã tải lên xong"));
     }

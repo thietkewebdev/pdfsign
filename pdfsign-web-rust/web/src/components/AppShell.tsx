@@ -133,7 +133,37 @@ export default function AppShell({
           </div>
         </div>
       </aside>
-      <main className="main">{children}</main>
+      <main className="main">
+        {user.emailVerified === false && <VerifyBanner email={user.email} />}
+        {children}
+      </main>
+    </div>
+  );
+}
+
+function VerifyBanner({ email }: { email: string }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  async function resend() {
+    setBusy(true);
+    try {
+      const r = await api<{ alreadyVerified?: boolean }>("/auth/verify-email/resend", { method: "POST" });
+      if (r.alreadyVerified) window.location.reload();
+      else toast.push(`Đã gửi email xác minh tới ${email}`, "ok");
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "Không gửi được", "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="verify-banner" role="status">
+      <span>
+        Xác minh email <b>{email}</b> để gửi văn bản cho người khác ký. Mở email PDFSign đã gửi và bấm nút xác minh.
+      </span>
+      <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void resend()}>
+        {busy ? "Đang gửi…" : "Gửi lại email"}
+      </button>
     </div>
   );
 }

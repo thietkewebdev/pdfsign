@@ -33,6 +33,7 @@ MOCK_PID=$!
 trap 'kill $MOCK_PID 2>/dev/null || true; rm -rf "$MOCK_DIR" "$TOKDIR"' EXIT
 for i in $(seq 1 30); do grep -q "mocks up" "$MOCK_DIR/mock.log" 2>/dev/null && break; sleep 0.2; done
 
+export SCRIPTS_DIR="$(cd "$(dirname "$0")" && pwd)"
 python3 - <<'PY'
 import base64, datetime, http.cookiejar, tempfile, io, json, os, re, subprocess, time, urllib.request, urllib.error, uuid
 
@@ -122,6 +123,8 @@ MST_B = "0109" + str(int(time.time()))[-6:]
 adm = Client()
 s, _ = adm.call("POST", "/auth/register", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
 if s != 200: adm.call("POST", "/auth/login", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
+import sys; sys.path.insert(0, os.environ.get("SCRIPTS_DIR", ".")); from verify_email import verify_email
+verify_email(adm)
 
 sender = Client()
 s, me = sender.call("POST", "/auth/register", {"email": sender_email, "password": "sender-pass-123", "name": "Công ty An Phát"})
@@ -141,6 +144,9 @@ body = {"documentIds": [doc, doc2], "title": "Hợp đồng dịch vụ 2026", "
             {"name": "Trần Thị B", "email": b_email, "method": "digital", "org": "Công ty Bình Minh", "taxCode": MST_B, "jobTitle": "Giám đốc", "party": "Bên B",
              "boxes": [box(x=0.6), box(x=0.6, doc=1)]},
         ]}
+s, r = sender.call("POST", "/envelopes", body)
+ok(s == 403 and r.get("errorCode") == "EMAIL_UNVERIFIED", f"sending needs a verified email ({s})")
+ok(verify_email(sender)["emailVerified"], "sender verifies their email")
 ok(sender.call("POST", "/envelopes", {**body, "signers": [{**body["signers"][0], "email": "bad"}]})[0] == 400, "invalid email refused")
 ok(sender.call("POST", "/envelopes", {**body, "signers": [{**body["signers"][0], "boxes": []}]})[0] == 400, "signer without a box refused")
 ok(sender.call("POST", "/envelopes", {**body, "signers": [{**body["signers"][1], "taxCode": "12345"}]})[0] == 400, "malformed tax code refused")
@@ -308,7 +314,9 @@ s, v = anon.call("GET", f"/sign/{tf}")
 ok(v["envelope"]["status"] == "cancelled" and not v["me"]["myTurn"], "link shows the document is cancelled")
 ok(anon.call("POST", f"/sign/{tf}/job")[0] == 400, "cannot sign a cancelled document")
 s, lst = sender.call("GET", "/envelopes")
-ok(len(lst["envelopes"]) == 3 and lst["plan"] == "pro" and len(lst["docTypes"]) == 8, "register lists 3 documents")
+ok(len(lst["envelopes"]) == 3 and lst["total"] == 3 and not lst["hasMore"] and lst["plan"] == "pro" and len(lst["docTypes"]) == 8, "register lists 3 documents")
+s, pg = sender.call("GET", "/envelopes?limit=2&offset=2")
+ok(len(pg["envelopes"]) == 1 and pg["total"] == 3 and pg["envelopes"][0]["id"] == env_id and len(pg["envelopes"][0]["signers"]) == 2 and pg["envelopes"][0]["files"] == 2, "register pages (limit/offset) with signers and file counts")
 s, f = sender.call("GET", f"/envelopes/{env_id}/file?doc=1&download=1")
 ok(s == 200 and f == finals[1], "sender downloads a finished file")
 print("ALL SIGNED DOCUMENT TESTS PASSED")

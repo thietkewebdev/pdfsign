@@ -121,7 +121,11 @@ fn generate_self_signed() -> AppResult<(String, String)> {
 /// TSA for e-signatures and the final document timestamp. ESIGN_TIMESTAMP=0 turns it off;
 /// otherwise TSA_URL, else a public TSA.
 pub fn timestamp_url(state: &AppState) -> Option<String> {
-    match std::env::var("ESIGN_TIMESTAMP").ok().as_deref().map(str::trim) {
+    match std::env::var("ESIGN_TIMESTAMP")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
         Some("0") | Some("off") | Some("false") => None,
         _ => Some(
             state
@@ -233,7 +237,12 @@ pub async fn apply(state: &AppState, pdf: Vec<u8>, s: ESigner<'_>) -> AppResult<
         // Timestamp from a TSA when reachable; never fail the signature over it.
         if let Some(url) = tsa_url {
             let tsa = pdfsign_core::tsa::HttpTimestamper::new(url);
-            match pdfsign_core::sign_pdf(&pdf, &opts, &mut signer, Some(&tsa as &dyn pdfsign_core::Timestamper)) {
+            match pdfsign_core::sign_pdf(
+                &pdf,
+                &opts,
+                &mut signer,
+                Some(&tsa as &dyn pdfsign_core::Timestamper),
+            ) {
                 Ok(out) => return Ok(out),
                 Err(e) => tracing::warn!(error = %e, "e-signature timestamp skipped"),
             }

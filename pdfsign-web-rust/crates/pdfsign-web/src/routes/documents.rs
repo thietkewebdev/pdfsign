@@ -363,7 +363,9 @@ pub async fn file(
     .bind(&doc_id)
     .fetch_optional(&state.db)
     .await?;
-    let key = key.ok_or_else(|| AppError::not_found("Tài liệu chưa có phiên bản"))?.0;
+    let key = key
+        .ok_or_else(|| AppError::not_found("Tài liệu chưa có phiên bản"))?
+        .0;
     let bytes = state.storage.read(&key).await?;
     Ok((
         [

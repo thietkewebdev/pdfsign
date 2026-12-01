@@ -97,7 +97,8 @@ fn isolate(doc: &mut Document, page: ObjectId) -> lopdf::Result<()> {
 }
 
 fn qr_ops(url: &str, x: f32, y: f32, size: f32) -> String {
-    let Ok(code) = qrcode::QrCode::with_error_correction_level(url.as_bytes(), qrcode::EcLevel::M) else {
+    let Ok(code) = qrcode::QrCode::with_error_correction_level(url.as_bytes(), qrcode::EcLevel::M)
+    else {
         return String::new();
     };
     let w = code.width();
@@ -139,7 +140,9 @@ pub fn stamp(pdf: &[u8], number: Option<&str>, code: &str, url: &str) -> Result<
     font.set("BaseFont", Object::Name(b"Helvetica".to_vec()));
     font.set("Encoding", Object::Name(b"WinAnsiEncoding".to_vec()));
     let font_id = doc.add_object(font);
-    let short_url = url.trim_start_matches("https://").trim_start_matches("http://");
+    let short_url = url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
     let total = pages.len();
     for (i, page) in pages.iter().enumerate() {
         let (x0, y0, x1, _) = media_box(&doc, *page);
@@ -149,7 +152,12 @@ pub fn stamp(pdf: &[u8], number: Option<&str>, code: &str, url: &str) -> Result<
         if let Some(n) = number.filter(|n| !n.trim().is_empty()) {
             text.push_str(&format!("So: {}   |   ", ascii(n)));
         }
-        text.push_str(&format!("Ma xac minh {code}: {}   |   Trang {}/{}", ascii(short_url), i + 1, total));
+        text.push_str(&format!(
+            "Ma xac minh {code}: {}   |   Trang {}/{}",
+            ascii(short_url),
+            i + 1,
+            total
+        ));
         let mut ops = format!(
             "q BT /{} 6.5 Tf 0.45 0.45 0.45 rg {:.2} {:.2} Td ({}) Tj ET Q\n",
             String::from_utf8_lossy(FONT),
@@ -169,10 +177,12 @@ pub fn stamp(pdf: &[u8], number: Option<&str>, code: &str, url: &str) -> Result<
                 qy - 9.5
             ));
         }
-        doc.add_page_contents(*page, ops.into_bytes()).map_err(|e| e.to_string())?;
+        doc.add_page_contents(*page, ops.into_bytes())
+            .map_err(|e| e.to_string())?;
     }
     let mut out = Vec::new();
-    doc.save_to(&mut out).map_err(|e| format!("Không ghi được PDF: {e}"))?;
+    doc.save_to(&mut out)
+        .map_err(|e| format!("Không ghi được PDF: {e}"))?;
     Ok(out)
 }
 
@@ -188,9 +198,18 @@ mod tests {
         ))
         .unwrap();
         assert!(!is_signed(&pdf));
-        let out = stamp(&pdf, Some("HĐ-2026-0001"), "AB12CD34", "https://pdfsign.vn/xm/AB12CD34").unwrap();
+        let out = stamp(
+            &pdf,
+            Some("HĐ-2026-0001"),
+            "AB12CD34",
+            "https://pdfsign.vn/xm/AB12CD34",
+        )
+        .unwrap();
         let doc = Document::load_mem(&out).unwrap();
-        assert_eq!(doc.get_pages().len(), Document::load_mem(&pdf).unwrap().get_pages().len());
+        assert_eq!(
+            doc.get_pages().len(),
+            Document::load_mem(&pdf).unwrap().get_pages().len()
+        );
         let s = String::from_utf8_lossy(&out);
         assert!(s.contains("So: HD-2026-0001"));
         assert!(s.contains("Ma xac minh AB12CD34"));

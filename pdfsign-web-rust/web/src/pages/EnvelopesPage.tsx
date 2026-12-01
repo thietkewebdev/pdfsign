@@ -21,7 +21,8 @@ import {
 import { useToast } from "../toast";
 import "../envelopes.css";
 
-type ListResp = { envelopes: Envelope[]; plan: string; freeMonthlyLimit: number; usedThisMonth: number };
+type ListResp = { envelopes: Envelope[]; total: number; hasMore: boolean; plan: string; freeMonthlyLimit: number; usedThisMonth: number };
+const PAGE = 50;
 
 const TABS = [
   { id: "all", label: "Tất cả" },
@@ -80,15 +81,47 @@ function Register() {
     return () => window.clearTimeout(t);
   }, [q]);
 
-  useEffect(() => {
-    const p = new URLSearchParams();
+  const [more, setMore] = useState(false);
+  const toast = useToast();
+
+  function params(limit: number, offset: number) {
+    const p = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (tab !== "all") p.set("status", tab);
     if (type) p.set("type", type);
     if (query) p.set("q", query);
-    api<ListResp>(`/envelopes${p.toString() ? `?${p}` : ""}`)
+    return p;
+  }
+
+  useEffect(() => {
+    api<ListResp>(`/envelopes?${params(PAGE, 0)}`)
       .then(setData)
       .catch((e) => setError(e.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, type, query]);
+
+  async function loadMore() {
+    if (!data) return;
+    setMore(true);
+    try {
+      const next = await api<ListResp>(`/envelopes?${params(PAGE, data.envelopes.length)}`);
+      setData({ ...next, envelopes: [...data.envelopes, ...next.envelopes.filter((e) => !data.envelopes.some((x) => x.id === e.id))] });
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "Không tải thêm được", "err");
+    } finally {
+      setMore(false);
+    }
+  }
+
+  /** Excel gets everything that matches the filters, not just the rows on screen. */
+  async function exportAll() {
+    try {
+      const all = data && !data.hasMore ? data : await api<ListResp>(`/envelopes?${params(500, 0)}`);
+      exportCsv(all.envelopes);
+      if (all.hasMore) toast.push("File Excel chứa 500 văn bản mới nhất. Lọc theo loại hoặc tìm kiếm để xuất phần còn lại.", "ok");
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "Không xuất được", "err");
+    }
+  }
 
   const filtered = tab !== "all" || type || query;
   const free = data?.plan === "free";
@@ -135,7 +168,7 @@ function Register() {
                   </option>
                 ))}
               </select>
-              <button type="button" className="btn btn-ghost" disabled={!list.length} onClick={() => exportCsv(list)}>
+              <button type="button" className="btn btn-ghost" disabled={!list.length} onClick={() => void exportAll()}>
                 <Icon name="download" size={15} /> Xuất Excel
               </button>
             </div>
@@ -149,6 +182,18 @@ function Register() {
               list.map((e) => <EnvelopeRow key={e.id} env={e} />)
             )}
           </div>
+          {data && list.length > 0 && (
+            <div className="env-more">
+              <span className="muted">
+                Đang hiện {list.length}/{data.total} văn bản
+              </span>
+              {data.hasMore && (
+                <button type="button" className="btn btn-ghost" disabled={more} onClick={() => void loadMore()}>
+                  {more ? "Đang tải…" : "Xem thêm"}
+                </button>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

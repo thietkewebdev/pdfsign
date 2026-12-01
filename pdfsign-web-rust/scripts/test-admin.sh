@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export APP_URL="${APP_URL:-http://127.0.0.1:8080}"
 export ADMIN_EMAIL="${ADMIN_EMAIL:-ci-admin@pdfsign.local}"
 export SAMPLE="${SAMPLE:-$ROOT/pdfsign-signer-rust/tests/fixtures/sample.pdf}"
+export SCRIPTS_DIR="$(cd "$(dirname "$0")" && pwd)"
 python3 - <<'PY'
 import http.cookiejar, json, os, time, urllib.request, urllib.error, uuid
 
@@ -46,6 +47,8 @@ def auth(c, email, password=PASS, name="T"):
 admin = Client()
 s, _ = auth(admin, ADMIN, name="Admin")
 ok(s == 200, f"admin signs in ({s})")
+import sys; sys.path.insert(0, os.environ.get("SCRIPTS_DIR", ".")); from verify_email import verify_email
+verify_email(admin)  # ADMIN_EMAILS applies once the address is verified
 s, me = admin.call("GET", "/auth/me")
 ok(me["role"] == "ADMIN", "ADMIN_EMAILS email has role ADMIN")
 

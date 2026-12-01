@@ -189,7 +189,9 @@ impl Config {
             sepay_account_name: non_empty("SEPAY_ACCOUNT_NAME"),
             sepay_code_prefix: non_empty("SEPAY_CODE_PREFIX")
                 .map(|s| s.to_ascii_uppercase())
-                .filter(|s| s.len() >= 2 && s.len() <= 8 && s.chars().all(|c| c.is_ascii_alphabetic()))
+                .filter(|s| {
+                    s.len() >= 2 && s.len() <= 8 && s.chars().all(|c| c.is_ascii_alphabetic())
+                })
                 .unwrap_or_else(|| "PDS".into()),
         }
     }

@@ -209,6 +209,21 @@ pub fn verify_storage_download_sig(secret: &str, storage_key: &str, exp: i64, si
 }
 
 /// Signing-request link secret: binds a signer id to its current nonce.
+/// Email verification link token: `{user_id}.{expiry_unix}.{mac}` (stateless).
+pub fn email_verify_token(secret: &str, user_id: &str, email: &str, exp: i64) -> String {
+    let e = exp.to_string();
+    let mac = &hmac_hex(secret, &["verify-email", user_id, email, &e])[..32];
+    format!("{user_id}.{e}.{mac}")
+}
+
+pub fn email_verify_ok(secret: &str, user_id: &str, email: &str, exp: i64, mac: &str) -> bool {
+    let e = exp.to_string();
+    ct_eq_hex(
+        &hmac_hex(secret, &["verify-email", user_id, email, &e])[..32],
+        mac,
+    )
+}
+
 pub fn envelope_link_mac(secret: &str, signer_id: &str, nonce: &str) -> String {
     hmac_hex(secret, &["envelope-signer", signer_id, nonce])[..32].to_string()
 }

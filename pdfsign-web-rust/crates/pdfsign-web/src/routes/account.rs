@@ -1,6 +1,6 @@
 //! Self-service account flows: which sign-in methods are on, forgot / reset password.
 
-use crate::auth::{create_session, hash_password};
+use crate::auth::{create_session, hash_password, verify_password, AuthUser};
 use crate::crypto::{generate_id, generate_session_token, sha256_hex};
 use crate::error::{AppError, AppResult};
 use crate::guest::client_ip;
@@ -148,4 +148,106 @@ pub async fn reset(
         jar,
         Json(json!({ "id": user_id, "email": user.0, "name": user.1 })),
     ))
+}
+
+/// GET /account/security — what the Settings page shows about sign-in.
+pub async fn security(
+    State(state): State<AppState>,
+    user: AuthUser,
+    jar: CookieJar,
+) -> AppResult<Json<Value>> {
+    let (hash, google): (String, Option<String>) =
+        sqlx::query_as("SELECT password_hash, google_sub FROM users WHERE id = $1")
+            .bind(&user.0.id)
+            .fetch_one(&state.db)
+            .await?;
+    let current = jar
+        .get(&state.cfg.cookie_name)
+        .map(|c| c.value().to_string())
+        .unwrap_or_default();
+    let others: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sessions WHERE user_id = $1 AND expires_at > NOW() AND session_token <> $2",
+    )
+    .bind(&user.0.id)
+    .bind(&current)
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Json(json!({
+        "hasPassword": !hash.is_empty(),
+        "google": google.is_some(),
+        "emailVerified": crate::routes::auth::email_verified(&state, &user.0.id).await?,
+        "otherSessions": others,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasswordBody {
+    pub current: Option<String>,
+    pub new_password: String,
+}
+
+/// POST /account/password — change (or, for Google-only accounts, set) the password.
+/// Other devices are signed out.
+pub async fn change_password(
+    State(state): State<AppState>,
+    user: AuthUser,
+    jar: CookieJar,
+    Json(body): Json<PasswordBody>,
+) -> AppResult<Json<Value>> {
+    if body.new_password.len() < 8 {
+        return Err(AppError::bad("Mật khẩu mới cần ít nhất 8 ký tự"));
+    }
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+        .bind(&user.0.id)
+        .fetch_one(&state.db)
+        .await?;
+    if !hash.is_empty() {
+        let cur = body.current.as_deref().unwrap_or("");
+        if !verify_password(cur, &hash) {
+            return Err(AppError::bad("Mật khẩu hiện tại không đúng"));
+        }
+        if cur == body.new_password {
+            return Err(AppError::bad("Mật khẩu mới phải khác mật khẩu hiện tại"));
+        }
+    }
+    sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
+        .bind(&user.0.id)
+        .bind(hash_password(&body.new_password)?)
+        .execute(&state.db)
+        .await?;
+    let current = jar
+        .get(&state.cfg.cookie_name)
+        .map(|c| c.value().to_string())
+        .unwrap_or_default();
+    let n = sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND session_token <> $2")
+        .bind(&user.0.id)
+        .bind(&current)
+        .execute(&state.db)
+        .await?
+        .rows_affected();
+    crate::mail::send_background(
+        &state,
+        crate::mail::password_changed(&state.cfg, &user.0.email, user.0.name.as_deref()),
+    );
+    Ok(Json(json!({ "ok": true, "signedOut": n })))
+}
+
+/// POST /account/sessions/revoke-others — sign out every other device.
+pub async fn revoke_other_sessions(
+    State(state): State<AppState>,
+    user: AuthUser,
+    jar: CookieJar,
+) -> AppResult<Json<Value>> {
+    let current = jar
+        .get(&state.cfg.cookie_name)
+        .map(|c| c.value().to_string())
+        .unwrap_or_default();
+    let n = sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND session_token <> $2")
+        .bind(&user.0.id)
+        .bind(&current)
+        .execute(&state.db)
+        .await?
+        .rows_affected();
+    Ok(Json(json!({ "ok": true, "signedOut": n })))
 }

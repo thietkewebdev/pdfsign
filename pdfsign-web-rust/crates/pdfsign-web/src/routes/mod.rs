@@ -32,6 +32,14 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/config", get(account::config))
         .route("/auth/forgot", post(account::forgot))
         .route("/auth/reset", post(account::reset))
+        .route("/auth/verify-email", post(auth::verify_email))
+        .route("/auth/verify-email/resend", post(auth::resend_verification))
+        .route("/account/security", get(account::security))
+        .route("/account/password", post(account::change_password))
+        .route(
+            "/account/sessions/revoke-others",
+            post(account::revoke_other_sessions),
+        )
         .route("/auth/google/start", get(oauth::start))
         .route("/auth/google/callback", get(oauth::callback))
         .route("/guest/quota", get(guest::quota))
@@ -42,7 +50,10 @@ pub fn router(state: AppState) -> Router {
         .route("/billing/orders/{order_id}", get(sepay::order_status))
         .route("/billing/sepay/webhook", post(sepay::webhook))
         .route("/documents", get(documents::list).post(documents::upload))
-        .route("/documents/{public_id}", get(documents::get_one).delete(documents::delete_own))
+        .route(
+            "/documents/{public_id}",
+            get(documents::get_one).delete(documents::delete_own),
+        )
         .route("/documents/{public_id}/file", get(documents::file))
         .route("/uploads", post(uploads::create))
         .route("/uploads/{id}/chunks/{n}", put(uploads::put_chunk))
@@ -71,9 +82,15 @@ pub fn router(state: AppState) -> Router {
         .route("/envelopes/{env_id}/cancel", post(envelopes::cancel))
         .route("/envelopes/{env_id}/remind", post(envelopes::remind))
         .route("/envelopes/{env_id}/audit", get(envelopes::audit))
-        .route("/envelopes/{env_id}/signers/{signer_id}/link", get(envelopes::signer_link))
+        .route(
+            "/envelopes/{env_id}/signers/{signer_id}/link",
+            get(envelopes::signer_link),
+        )
         .route("/envelopes/{env_id}/file", get(envelopes::sender_file))
-        .route("/account/branding", get(envelopes::branding_get).post(envelopes::branding_save))
+        .route(
+            "/account/branding",
+            get(envelopes::branding_get).post(envelopes::branding_save),
+        )
         .route("/account/branding/logo", get(envelopes::branding_logo))
         .route("/sign/{token}/logo", get(envelopes::sign_logo))
         .route("/xm/{code}", get(envelopes::verify_view))
@@ -90,17 +107,41 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/overview", get(admin::overview))
         .route("/admin/users", get(admin::list_users))
         .route("/admin/users/{user_id}/plan", post(admin::set_user_plan))
-        .route("/admin/users/{user_id}/status", post(admin::set_user_status))
+        .route(
+            "/admin/users/{user_id}/status",
+            post(admin::set_user_status),
+        )
         .route("/admin/users/{user_id}/role", post(admin::set_user_role))
-        .route("/admin/users/{user_id}/reset-password", post(admin::reset_password))
-        .route("/admin/users/{user_id}/limits", get(admin::user_limits).post(admin::set_user_limits))
+        .route(
+            "/admin/users/{user_id}/reset-password",
+            post(admin::reset_password),
+        )
+        .route(
+            "/admin/users/{user_id}/limits",
+            get(admin::user_limits).post(admin::set_user_limits),
+        )
         .route("/admin/documents", get(admin::list_documents))
-        .route("/admin/documents/{public_id}", delete(admin::delete_document))
-        .route("/admin/documents/{public_id}/versions", get(admin::document_versions))
-        .route("/admin/documents/{public_id}/file", get(admin::document_file))
-        .route("/admin/payments", get(admin::list_payments).post(admin::create_payment))
+        .route(
+            "/admin/documents/{public_id}",
+            delete(admin::delete_document),
+        )
+        .route(
+            "/admin/documents/{public_id}/versions",
+            get(admin::document_versions),
+        )
+        .route(
+            "/admin/documents/{public_id}/file",
+            get(admin::document_file),
+        )
+        .route(
+            "/admin/payments",
+            get(admin::list_payments).post(admin::create_payment),
+        )
         .route("/admin/bank-transactions", get(sepay::admin_list))
-        .route("/admin/bank-transactions/{tx_id}/resolve", post(sepay::admin_resolve))
+        .route(
+            "/admin/bank-transactions/{tx_id}/resolve",
+            post(sepay::admin_resolve),
+        )
         .route("/admin/audit", get(admin::list_audit))
         .route("/admin/mail/test", post(admin::test_mail))
         .route("/admin/maintenance/run", post(admin::run_maintenance))

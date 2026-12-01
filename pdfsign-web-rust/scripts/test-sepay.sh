@@ -8,6 +8,7 @@
 set -euo pipefail
 export APP_URL="${APP_URL:-http://127.0.0.1:8080}" ADMIN_EMAIL="${ADMIN_EMAIL:-ci-admin@pdfsign.local}"
 export SEPAY_KEY="${SEPAY_KEY:-test-sepay-key}" SEPAY_HMAC="${SEPAY_HMAC:-test-sepay-hmac}" SEPAY_ACC="${SEPAY_ACC:-0123456789}"
+export SCRIPTS_DIR="$(cd "$(dirname "$0")" && pwd)"
 python3 - <<'PY'
 import hashlib, hmac, http.cookiejar, json, os, random, time, urllib.request, urllib.error, uuid
 
@@ -115,6 +116,8 @@ ok(r["order"]["status"] == "paid" and r["order"]["planExpiresAt"] > exp1, "yearl
 adm = Client()
 s, _ = adm.call("POST", "/auth/register", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
 if s != 200: s, _ = adm.call("POST", "/auth/login", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
+import sys; sys.path.insert(0, os.environ.get("SCRIPTS_DIR", ".")); from verify_email import verify_email
+verify_email(adm)
 ok(s == 200, f"admin signs in ({s})")
 ok(u.call("GET", "/admin/bank-transactions")[0] == 403, "members cannot list bank transactions")
 s, r = adm.call("GET", "/admin/bank-transactions")

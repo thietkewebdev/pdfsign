@@ -6,6 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export APP_URL="${APP_URL:-http://127.0.0.1:8080}" ADMIN_EMAIL="${ADMIN_EMAIL:-ci-admin@pdfsign.local}"
 export SAMPLE="${SAMPLE:-$ROOT/pdfsign-signer-rust/tests/fixtures/sample.pdf}"
+export SCRIPTS_DIR="$(cd "$(dirname "$0")" && pwd)"
 python3 - <<'PY'
 import datetime, http.cookiejar, json, os, urllib.request, urllib.error, uuid
 
@@ -47,6 +48,8 @@ ok(plans["freeMonthlyFiles"] == 5, "Free: 5 files a month")
 adm = Client()
 s, _ = adm.call("POST", "/auth/register", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
 if s != 200: s, _ = adm.call("POST", "/auth/login", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
+import sys; sys.path.insert(0, os.environ.get("SCRIPTS_DIR", ".")); from verify_email import verify_email
+verify_email(adm)
 ok(s == 200, "admin signs in")
 
 email = f"plans-{uuid.uuid4().hex[:8]}@example.com"

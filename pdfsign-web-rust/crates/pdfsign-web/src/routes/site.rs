@@ -149,6 +149,7 @@ fn is_app_route(path: &str) -> bool {
         || path == "/van-ban-ky"
         || path.starts_with("/van-ban-ky/")
         || path.starts_with("/xm/")
+        || path == "/xac-minh-email"
 }
 
 /// Only plain slugs map to files: no dots, no traversal, no odd characters.

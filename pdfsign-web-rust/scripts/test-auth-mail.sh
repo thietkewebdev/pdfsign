@@ -12,6 +12,7 @@ python3 "$HERE/mock-mail-google.py" > "$MOCK_DIR/mock.log" 2>&1 &
 MOCK_PID=$!
 trap 'kill $MOCK_PID 2>/dev/null || true; rm -rf "$MOCK_DIR"' EXIT
 for i in $(seq 1 30); do grep -q "mocks up" "$MOCK_DIR/mock.log" 2>/dev/null && break; sleep 0.2; done
+export SCRIPTS_DIR="$(cd "$(dirname "$0")" && pwd)"
 python3 - <<'PY'
 import http.cookiejar, json, os, re, time, urllib.parse, urllib.request, urllib.error, uuid
 
@@ -75,6 +76,33 @@ u = Client(); ok(u.call("POST", "/auth/register", {"email": email, "password": p
 w = mails(email, "welcome"); ok(len(w) == 1, "welcome email sent through DigiMail")
 ok(w[0]["from"] == "no-reply@pdfsign.vn" and w[0]["stream"] == "transactional" and "Lan &lt;b&gt;" in w[0]["html"], "welcome: sender, stream, name escaped")
 
+# --- email verification (link in the welcome email) and account security
+ok(u.call("GET", "/auth/me")[1]["emailVerified"] is False, "new password account starts unverified")
+vt = re.search(r"/xac-minh-email\?t=([A-Za-z0-9_.]+)", w[0]["text"])
+ok(vt is not None and "Xác minh email" in w[0]["html"], "welcome email carries the verification link")
+anon = Client()
+ok(anon.call("POST", "/auth/verify-email", {"token": vt.group(1)[:-1] + ("0" if vt.group(1)[-1] != "0" else "1")})[0] == 400, "tampered verification token refused")
+ok(anon.call("POST", "/auth/verify-email", {"token": vt.group(1)})[0] == 200, "verification link works without being signed in")
+ok(u.call("GET", "/auth/me")[1]["emailVerified"] is True, "account now verified")
+ok(u.call("POST", "/auth/verify-email/resend")[1].get("alreadyVerified"), "resend says already verified")
+u2 = Client(); e2 = f"mail-{uuid.uuid4().hex[:8]}@pdfsign.local"; u2.call("POST", "/auth/register", {"email": e2, "password": pw})
+ok(u2.call("POST", "/auth/verify-email/resend")[0] == 200 and len(mails(e2, "verify_email")) == 1, "resend sends a verification email")
+ok(u2.call("POST", "/auth/verify-email/resend")[0] == 429, "resend throttled")
+s, sec = u.call("GET", "/account/security"); ok(s == 200 and sec["hasPassword"] and sec["otherSessions"] == 0, "security info")
+other = Client(); other.call("POST", "/auth/login", {"email": email, "password": pw})
+ok(u.call("GET", "/account/security")[1]["otherSessions"] == 1, "second device counted")
+ok(u.call("POST", "/account/password", {"current": "wrong-pass-000", "newPassword": "changed-pass-456"})[0] == 400, "change password needs the current one")
+s, d = u.call("POST", "/account/password", {"current": pw, "newPassword": "changed-pass-456"})
+ok(s == 200 and d["signedOut"] == 1, "password changed, other device signed out")
+ok(other.call("GET", "/auth/me")[0] == 401 and u.call("GET", "/auth/me")[0] == 200, "only this device stays signed in")
+ok(len(mails(email, "password_changed")) == 1, "password change notice emailed")
+pw = "changed-pass-456"
+bf = Client(); codes = [bf.call("POST", "/auth/login", {"email": e2, "password": f"guess-{i}-xxxx"})[0] for i in range(9)]
+ok(codes[:8] == [401] * 8 and codes[8] == 429, f"login locks after 8 wrong passwords ({codes})")
+ok(bf.call("POST", "/auth/login", {"email": e2, "password": pw})[0] == 429, "even the right password waits out the lock")
+h = urllib.request.urlopen(APP + "/").headers
+ok(h.get("X-Frame-Options") == "SAMEORIGIN" and h.get("X-Content-Type-Options") == "nosniff" and "frame-ancestors" in (h.get("Content-Security-Policy") or "") and h.get("Referrer-Policy"), "security headers on pages")
+
 # --- forgot / reset
 ok(Client().call("POST", "/auth/forgot", {"email": "nobody-" + email})[0] == 200, "forgot for unknown email answers the same")
 ok(not mails("nobody-" + email, timeout=1), "no email for unknown address")
@@ -133,6 +161,8 @@ s, h, _ = Client().raw("GET", BASE + "/auth/google/callback?code=x&state=y"); ok
 # --- admin test mail + payment receipt
 admin = Client(); a = admin.call("POST", "/auth/login", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
 if a[0] != 200: admin.call("POST", "/auth/register", {"email": os.environ["ADMIN_EMAIL"], "password": "admin-test-pass-12"})
+import sys; sys.path.insert(0, os.environ.get("SCRIPTS_DIR", ".")); from verify_email import verify_email
+verify_email(admin)
 s, d = admin.call("POST", "/admin/mail/test", {"to": email}); ok(s == 200 and d["ok"], "admin test mail")
 ok(len(mails(email, "test")) == 1, "test mail delivered to DigiMail")
 s, d = admin.call("GET", "/admin/overview"); ok(d["integrations"]["mail"] and d["integrations"]["google"], "overview shows mail + google on")

@@ -6,12 +6,15 @@ import "./styles.css";
 import "./sign.css";
 import "./dashboard.css";
 import App from "./App";
+import ErrorBoundary from "./components/ErrorBoundary";
 
 const root = document.getElementById("root")!;
 const tree = (
   <React.StrictMode>
     <BrowserRouter>
-      <App />
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
     </BrowserRouter>
   </React.StrictMode>
 );

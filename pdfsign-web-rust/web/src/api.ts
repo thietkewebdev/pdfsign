@@ -71,6 +71,8 @@ export type User = {
   name?: string | null;
   plan?: string;
   role?: string;
+  /** False until the emailed link is opened (needed before sending documents for signing). */
+  emailVerified?: boolean;
   quota?: {
     canSign?: boolean;
     upgradeRequired?: boolean;

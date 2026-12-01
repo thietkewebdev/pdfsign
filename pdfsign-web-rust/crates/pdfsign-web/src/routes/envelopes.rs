@@ -61,7 +61,11 @@ pub const DOC_TYPES: &[(&str, &str, &str)] = &[
 ];
 
 fn doc_type(id: &str) -> (&'static str, &'static str, &'static str) {
-    DOC_TYPES.iter().copied().find(|t| t.0 == id).unwrap_or(DOC_TYPES[DOC_TYPES.len() - 1])
+    DOC_TYPES
+        .iter()
+        .copied()
+        .find(|t| t.0 == id)
+        .unwrap_or(DOC_TYPES[DOC_TYPES.len() - 1])
 }
 
 /// Contracts and appendices have a value and an expiry date; minutes don't.
@@ -246,13 +250,14 @@ struct Sender {
 
 async fn sender_of(state: &AppState, user_id: &str) -> Sender {
     type UserRow = (String, Option<String>, Option<String>, Option<String>);
-    let r: Option<UserRow> =
-        sqlx::query_as("SELECT email, name, company_name, company_logo_key FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
+    let r: Option<UserRow> = sqlx::query_as(
+        "SELECT email, name, company_name, company_logo_key FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
     match r {
         Some((email, name, company, logo)) => {
             let company = company.filter(|c| !c.trim().is_empty());
@@ -266,7 +271,12 @@ async fn sender_of(state: &AppState, user_id: &str) -> Sender {
                 has_logo: logo.is_some(),
             }
         }
-        None => Sender { display: "PDFSign".into(), email: String::new(), company: None, has_logo: false },
+        None => Sender {
+            display: "PDFSign".into(),
+            email: String::new(),
+            company: None,
+            has_logo: false,
+        },
     }
 }
 
@@ -293,13 +303,14 @@ async fn add_version(state: &AppState, doc_id: &str, bytes: &[u8]) -> AppResult<
     state.storage.upload(&key, bytes).await?;
     let ver_id = generate_id("ver_");
     sqlx::query(
-        "INSERT INTO document_versions (id, document_id, version, storage_key, storage_driver, size_bytes) VALUES ($1,$2,$3,$4,'local',$5)",
+        "INSERT INTO document_versions (id, document_id, version, storage_key, storage_driver, size_bytes, sha256) VALUES ($1,$2,$3,$4,'local',$5,$6)",
     )
     .bind(&ver_id)
     .bind(doc_id)
     .bind(next)
     .bind(&key)
     .bind(bytes.len() as i32)
+    .bind(sha_hex(bytes))
     .execute(&state.db)
     .await?;
     Ok((ver_id, next))
@@ -324,10 +335,12 @@ fn positions_of(boxes: &[(i32, Placement)]) -> Vec<i32> {
 }
 
 async fn signed_positions(state: &AppState, signer_id: &str) -> AppResult<Vec<i32>> {
-    Ok(sqlx::query_scalar("SELECT position FROM envelope_signer_docs WHERE signer_id = $1 ORDER BY position")
-        .bind(signer_id)
-        .fetch_all(&state.db)
-        .await?)
+    Ok(sqlx::query_scalar(
+        "SELECT position FROM envelope_signer_docs WHERE signer_id = $1 ORDER BY position",
+    )
+    .bind(signer_id)
+    .fetch_all(&state.db)
+    .await?)
 }
 
 fn doc_label(env: &EnvRow) -> String {
@@ -339,7 +352,11 @@ fn doc_label(env: &EnvRow) -> String {
 
 async fn invite(state: &AppState, env: &EnvRow, s: &SignerRow, reminder: bool) {
     let sender = sender_of(state, &env.user_id).await;
-    let key = format!("{}-{}", s.id, if reminder { s.reminder_count + 1 } else { 0 });
+    let key = format!(
+        "{}-{}",
+        s.id,
+        if reminder { s.reminder_count + 1 } else { 0 }
+    );
     crate::mail::send_background(
         state,
         crate::mail::envelope_invite(
@@ -363,19 +380,37 @@ async fn invite(state: &AppState, env: &EnvRow, s: &SignerRow, reminder: bool) {
         .bind(&s.id)
         .execute(&state.db)
         .await;
-        event(state, &env.id, Some(&s.id), "reminded", json!({ "email": s.email }), None).await;
+        event(
+            state,
+            &env.id,
+            Some(&s.id),
+            "reminded",
+            json!({ "email": s.email }),
+            None,
+        )
+        .await;
     } else {
-        event(state, &env.id, Some(&s.id), "invited", json!({ "email": s.email }), None).await;
+        event(
+            state,
+            &env.id,
+            Some(&s.id),
+            "invited",
+            json!({ "email": s.email }),
+            None,
+        )
+        .await;
     }
 }
 
 /// Move forward: invite the next signer, or finish when everyone signed.
 async fn advance(state: &AppState, env_id: &str) -> AppResult<()> {
     let mut tx = state.db.begin().await?;
-    let env: EnvRow = sqlx::query_as(&format!("SELECT {ENV_COLS} FROM envelopes WHERE id = $1 FOR UPDATE"))
-        .bind(env_id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let env: EnvRow = sqlx::query_as(&format!(
+        "SELECT {ENV_COLS} FROM envelopes WHERE id = $1 FOR UPDATE"
+    ))
+    .bind(env_id)
+    .fetch_one(&mut *tx)
+    .await?;
     if env.status != "in_progress" {
         return Ok(());
     }
@@ -395,10 +430,12 @@ async fn advance(state: &AppState, env_id: &str) -> AppResult<()> {
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(s) = next {
-        sqlx::query("UPDATE envelope_signers SET status = 'pending', invited_at = NOW() WHERE id = $1")
-            .bind(&s.id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE envelope_signers SET status = 'pending', invited_at = NOW() WHERE id = $1",
+        )
+        .bind(&s.id)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("UPDATE envelopes SET current_order = $2, updated_at = NOW() WHERE id = $1")
             .bind(env_id)
             .bind(s.order_index)
@@ -438,7 +475,10 @@ async fn finish(state: &AppState, env: &EnvRow) -> AppResult<()> {
             .await?;
         finals.push(json!({ "file": d.title, "sha256": sha, "timestamp": timestamped }));
     }
-    let first_sha = finals.first().and_then(|f| f["sha256"].as_str()).map(str::to_string);
+    let first_sha = finals
+        .first()
+        .and_then(|f| f["sha256"].as_str())
+        .map(str::to_string);
     sqlx::query("UPDATE envelopes SET final_sha256 = $2 WHERE id = $1")
         .bind(&env.id)
         .bind(&first_sha)
@@ -458,11 +498,23 @@ async fn finish(state: &AppState, env: &EnvRow) -> AppResult<()> {
         .execute(&state.db)
         .await?;
     }
-    event(state, &env.id, None, "completed", json!({ "files": finals }), None).await;
+    event(
+        state,
+        &env.id,
+        None,
+        "completed",
+        json!({ "files": finals }),
+        None,
+    )
+    .await;
     let sender = sender_of(state, &env.user_id).await;
     let signers = load_signers(state, &env.id).await?;
     let label = doc_label(env);
-    if !sender.email.is_empty() && !signers.iter().any(|s| s.email.eq_ignore_ascii_case(&sender.email)) {
+    if !sender.email.is_empty()
+        && !signers
+            .iter()
+            .any(|s| s.email.eq_ignore_ascii_case(&sender.email))
+    {
         crate::mail::send_background(
             state,
             crate::mail::envelope_completed(
@@ -478,7 +530,14 @@ async fn finish(state: &AppState, env: &EnvRow) -> AppResult<()> {
     for s in &signers {
         crate::mail::send_background(
             state,
-            crate::mail::envelope_completed(&state.cfg, &s.email, &s.name, &label, &link_for(state, s), &s.id),
+            crate::mail::envelope_completed(
+                &state.cfg,
+                &s.email,
+                &s.name,
+                &label,
+                &link_for(state, s),
+                &s.id,
+            ),
         );
     }
     Ok(())
@@ -536,7 +595,9 @@ pub struct CreateBody {
 
 fn valid_email(e: &str) -> bool {
     let e = e.trim();
-    let Some((local, domain)) = e.split_once('@') else { return false };
+    let Some((local, domain)) = e.split_once('@') else {
+        return false;
+    };
     !local.is_empty()
         && domain.contains('.')
         && !domain.starts_with('.')
@@ -547,7 +608,10 @@ fn valid_email(e: &str) -> bool {
 
 /// "0317056837" or "0317056837-001" (12-digit personal IDs are accepted too).
 fn normalize_tax(t: &str) -> AppResult<Option<String>> {
-    let t: String = t.chars().filter(|c| c.is_ascii_digit() || *c == '-').collect();
+    let t: String = t
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
     if t.is_empty() {
         return Ok(None);
     }
@@ -556,7 +620,9 @@ fn normalize_tax(t: &str) -> AppResult<Option<String>> {
         Some((a, b)) => a.len() == 10 && b.len() == 3 && !b.contains('-'),
     };
     if !ok {
-        return Err(AppError::bad(format!("MST {t} không đúng dạng (10 số, hoặc 10 số-3 số cho chi nhánh)")));
+        return Err(AppError::bad(format!(
+            "MST {t} không đúng dạng (10 số, hoặc 10 số-3 số cho chi nhánh)"
+        )));
     }
     Ok(Some(t))
 }
@@ -674,7 +740,9 @@ pub async fn create(
             return Err(AppError::bad(format!("Người ký {n}: chọn cách ký")));
         }
         if s.boxes.is_empty() {
-            return Err(AppError::bad(format!("Người ký {n}: đặt ít nhất một ô chữ ký")));
+            return Err(AppError::bad(format!(
+                "Người ký {n}: đặt ít nhất một ô chữ ký"
+            )));
         }
         if s.boxes.len() > MAX_BOXES {
             return Err(AppError::bad(format!("Người ký {n}: tối đa {MAX_BOXES} ô")));
@@ -683,7 +751,9 @@ pub async fn create(
         for b in &s.boxes {
             let doc = b.get("doc").and_then(Value::as_i64).unwrap_or(0);
             if doc < 0 || doc >= nfiles as i64 {
-                return Err(AppError::bad(format!("Người ký {n}: ô ký nằm ở file không có trong văn bản")));
+                return Err(AppError::bad(format!(
+                    "Người ký {n}: ô ký nằm ở file không có trong văn bản"
+                )));
             }
             boxed[doc as usize] = true;
             let p = Placement::normalize(b)?;
@@ -715,7 +785,9 @@ pub async fn create(
             continue;
         }
         if !valid_email(&email) {
-            return Err(AppError::bad(format!("Email nhận bản sao {email} không hợp lệ")));
+            return Err(AppError::bad(format!(
+                "Email nhận bản sao {email} không hợp lệ"
+            )));
         }
         if !seen.insert(email.clone()) {
             continue;
@@ -729,10 +801,11 @@ pub async fn create(
     let contract = is_contract(dtype.0);
     let parent_id = match body.parent_id.as_deref().filter(|p| !p.is_empty()) {
         Some(p) => {
-            let owner: Option<String> = sqlx::query_scalar("SELECT user_id FROM envelopes WHERE id = $1")
-                .bind(p)
-                .fetch_optional(&state.db)
-                .await?;
+            let owner: Option<String> =
+                sqlx::query_scalar("SELECT user_id FROM envelopes WHERE id = $1")
+                    .bind(p)
+                    .fetch_optional(&state.db)
+                    .await?;
             if owner.as_deref() != Some(uid.as_str()) {
                 return Err(AppError::bad("Không tìm thấy hợp đồng gốc"));
             }
@@ -747,7 +820,20 @@ pub async fn create(
             return Err(AppError::bad("Ngày hết hạn phải sau ngày hiệu lực"));
         }
     }
-    let value_vnd = if contract { body.value_vnd.filter(|v| *v >= 0) } else { None };
+    let value_vnd = if contract {
+        body.value_vnd.filter(|v| *v >= 0)
+    } else {
+        None
+    };
+
+    // Sending under an address nobody proved would let anyone pose as someone else.
+    if !crate::routes::auth::email_verified(&state, &uid).await? {
+        return Err(AppError::coded(
+            StatusCode::FORBIDDEN,
+            "EMAIL_UNVERIFIED",
+            "Xác minh email của bạn trước khi gửi văn bản ký. Mở email PDFSign đã gửi và bấm nút xác minh.",
+        ));
+    }
 
     // Plan rules: files count toward the month; Free may send one document a month.
     let limits = crate::plans::limits(&state, &uid).await?;
@@ -783,10 +869,11 @@ pub async fn create(
     };
     let mut code = new_verify_code();
     for _ in 0..5 {
-        let taken: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM envelopes WHERE verify_code = $1")
-            .bind(&code)
-            .fetch_one(&state.db)
-            .await?;
+        let taken: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM envelopes WHERE verify_code = $1")
+                .bind(&code)
+                .fetch_one(&state.db)
+                .await?;
         if taken == 0 {
             break;
         }
@@ -804,9 +891,11 @@ pub async fn create(
         let mut sent = bytes.clone();
         if want_stamp && !crate::stamp::is_signed(&bytes) {
             let (num, c, u) = (doc_number.clone(), code.clone(), vurl.clone());
-            let out = tokio::task::spawn_blocking(move || crate::stamp::stamp(&bytes, Some(&num), &c, &u))
-                .await
-                .map_err(|e| AppError::internal(e.to_string()))?;
+            let out = tokio::task::spawn_blocking(move || {
+                crate::stamp::stamp(&bytes, Some(&num), &c, &u)
+            })
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))?;
             match out {
                 Ok(out) => {
                     add_version(&state, doc_id, &out).await?;
@@ -816,13 +905,22 @@ pub async fn create(
                 Err(e) => tracing::warn!(error = %e, "verification stamp skipped"),
             }
         }
-        doc_rows.push((i as i32, doc_id.clone(), title.clone(), stamped, sha_hex(&sent)));
+        doc_rows.push((
+            i as i32,
+            doc_id.clone(),
+            title.clone(),
+            stamped,
+            sha_hex(&sent),
+        ));
     }
 
     let days = body.expires_days.unwrap_or(14).clamp(1, 60);
     let expires_at = Utc::now() + Duration::days(days);
     let title: String = clean(&body.title, 200)
-        .or(docs[0].1.clone().map(|t| t.trim_end_matches(".pdf").to_string()))
+        .or(docs[0]
+            .1
+            .clone()
+            .map(|t| t.trim_end_matches(".pdf").to_string()))
         .unwrap_or_else(|| dtype.1.into());
     let message = clean(&body.message, 1000);
     let env_id = generate_id("env_");
@@ -920,7 +1018,9 @@ pub async fn create(
     )
     .await;
     advance(&state, &env_id).await?;
-    detail_json(&state, &load_env(&state, &env_id).await?).await.map(Json)
+    detail_json(&state, &load_env(&state, &env_id).await?)
+        .await
+        .map(Json)
 }
 
 async fn owned(state: &AppState, user: &AuthUser, id: &str) -> AppResult<EnvRow> {
@@ -932,7 +1032,10 @@ async fn owned(state: &AppState, user: &AuthUser, id: &str) -> AppResult<EnvRow>
 }
 
 fn signer_public(s: &SignerRow) -> Value {
-    let cert: Option<Value> = s.cert_json.as_deref().and_then(|c| serde_json::from_str(c).ok());
+    let cert: Option<Value> = s
+        .cert_json
+        .as_deref()
+        .and_then(|c| serde_json::from_str(c).ok());
     json!({
         "id": s.id,
         "order": s.order_index,
@@ -1042,7 +1145,18 @@ pub struct ListQuery {
     #[serde(rename = "type")]
     pub doc_type: Option<String>,
     pub q: Option<String>,
+    /// Page size (default 50, at most 500) and offset.
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
+
+const LIST_FILTER: &str = r#"user_id = $1
+             AND ($2::TEXT IS NULL
+                  OR ($2 = 'other' AND status IN ('declined','cancelled','expired'))
+                  OR ($2 = 'expiring' AND status = 'completed' AND expiry_date IS NOT NULL AND expiry_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 30)
+                  OR status = $2)
+             AND ($3::TEXT IS NULL OR doc_type = $3)
+             AND ($4::TEXT IS NULL OR title ILIKE $4 OR doc_number ILIKE $4 OR counterparty ILIKE $4)"#;
 
 pub async fn list(
     State(state): State<AppState>,
@@ -1050,49 +1164,72 @@ pub async fn list(
     Query(q): Query<ListQuery>,
 ) -> AppResult<Json<Value>> {
     let status = q.status.as_deref().filter(|s| !s.is_empty() && *s != "all");
-    let like = q
-        .q
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("%{}%", s.replace(['\\', '%', '_'], "")));
-    let rows: Vec<EnvRow> = sqlx::query_as(&format!(
-        r#"SELECT {ENV_COLS} FROM envelopes
-           WHERE user_id = $1
-             AND ($2::TEXT IS NULL
-                  OR ($2 = 'other' AND status IN ('declined','cancelled','expired'))
-                  OR ($2 = 'expiring' AND status = 'completed' AND expiry_date IS NOT NULL AND expiry_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 30)
-                  OR status = $2)
-             AND ($3::TEXT IS NULL OR doc_type = $3)
-             AND ($4::TEXT IS NULL OR title ILIKE $4 OR doc_number ILIKE $4 OR counterparty ILIKE $4)
-           ORDER BY created_at DESC LIMIT 500"#
+    let like =
+        q.q.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("%{}%", s.replace(['\\', '%', '_'], "")));
+    let doc_type = q.doc_type.as_deref().filter(|t| !t.is_empty());
+    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+    let offset = q.offset.unwrap_or(0).max(0);
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM envelopes WHERE {LIST_FILTER}"
     ))
     .bind(&user.0.id)
     .bind(status)
-    .bind(q.doc_type.as_deref().filter(|t| !t.is_empty()))
+    .bind(doc_type)
     .bind(&like)
+    .fetch_one(&state.db)
+    .await?;
+    let rows: Vec<EnvRow> = sqlx::query_as(&format!(
+        "SELECT {ENV_COLS} FROM envelopes WHERE {LIST_FILTER} ORDER BY created_at DESC LIMIT $5 OFFSET $6"
+    ))
+    .bind(&user.0.id)
+    .bind(status)
+    .bind(doc_type)
+    .bind(&like)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(&state.db)
+    .await?;
+    // Signers and file counts for the whole page in two queries, not two per row.
+    let ids: Vec<String> = rows.iter().map(|e| e.id.clone()).collect();
+    type Brief = (
+        String,
+        i32,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+    );
+    let all_signers: Vec<Brief> = sqlx::query_as(
+        "SELECT envelope_id, order_index, name, method, status, org, party FROM envelope_signers WHERE envelope_id = ANY($1) AND method <> 'cc' ORDER BY envelope_id, order_index",
+    )
+    .bind(&ids)
+    .fetch_all(&state.db)
+    .await?;
+    let file_counts: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT envelope_id, COUNT(*) FROM envelope_documents WHERE envelope_id = ANY($1) GROUP BY envelope_id",
+    )
+    .bind(&ids)
     .fetch_all(&state.db)
     .await?;
     let mut out = Vec::with_capacity(rows.len());
     for env in &rows {
-        type Brief = (i32, String, String, String, Option<String>, Option<String>);
-        let signers: Vec<Brief> = sqlx::query_as(
-            "SELECT order_index, name, method, status, org, party FROM envelope_signers WHERE envelope_id = $1 AND method <> 'cc' ORDER BY order_index",
-        )
-        .bind(&env.id)
-        .fetch_all(&state.db)
-        .await?;
-        let files: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM envelope_documents WHERE envelope_id = $1")
-            .bind(&env.id)
-            .fetch_one(&state.db)
-            .await?;
+        let signers: Vec<&Brief> = all_signers.iter().filter(|s| s.0 == env.id).collect();
+        let files = file_counts
+            .iter()
+            .find(|f| f.0 == env.id)
+            .map(|f| f.1)
+            .unwrap_or(1);
         let mut v = env_summary(&state, env);
         v["files"] = json!(files);
-        v["signedCount"] = json!(signers.iter().filter(|s| s.3 == "signed").count());
+        v["signedCount"] = json!(signers.iter().filter(|s| s.4 == "signed").count());
         v["signers"] = Value::Array(
             signers
                 .iter()
-                .map(|s| json!({ "id": format!("{}-{}", env.id, s.0), "order": s.0, "name": s.1, "method": s.2, "status": s.3, "org": s.4, "party": s.5 }))
+                .map(|s| json!({ "id": format!("{}-{}", env.id, s.1), "order": s.1, "name": s.2, "method": s.3, "status": s.4, "org": s.5, "party": s.6 }))
                 .collect(),
         );
         out.push(v);
@@ -1106,6 +1243,8 @@ pub async fn list(
     .await?;
     Ok(Json(json!({
         "envelopes": out,
+        "total": total,
+        "hasMore": offset + (out.len() as i64) < total,
         "docTypes": DOC_TYPES.iter().map(|t| json!({ "id": t.0, "label": t.1, "prefix": t.2 })).collect::<Vec<_>>(),
         "plan": limits.plan,
         "freeMonthlyLimit": FREE_ENVELOPES_PER_MONTH,
@@ -1137,15 +1276,37 @@ pub async fn cancel(
     if n == 0 {
         return Err(AppError::bad("Văn bản này đã kết thúc"));
     }
-    event(&state, &env.id, None, "cancelled", json!({ "by": user.0.email }), Some(&headers)).await;
+    event(
+        &state,
+        &env.id,
+        None,
+        "cancelled",
+        json!({ "by": user.0.email }),
+        Some(&headers),
+    )
+    .await;
     let sender = sender_of(&state, &env.user_id).await;
-    for s in load_signers(&state, &env.id).await?.iter().filter(|s| s.status == "pending") {
+    for s in load_signers(&state, &env.id)
+        .await?
+        .iter()
+        .filter(|s| s.status == "pending")
+    {
         crate::mail::send_background(
             &state,
-            crate::mail::envelope_stopped(&state.cfg, &s.email, &s.name, &doc_label(&env), &sender.display, false, &s.id),
+            crate::mail::envelope_stopped(
+                &state.cfg,
+                &s.email,
+                &s.name,
+                &doc_label(&env),
+                &sender.display,
+                false,
+                &s.id,
+            ),
         );
     }
-    detail_json(&state, &load_env(&state, &env.id).await?).await.map(Json)
+    detail_json(&state, &load_env(&state, &env.id).await?)
+        .await
+        .map(Json)
 }
 
 pub async fn remind(
@@ -1168,9 +1329,13 @@ pub async fn remind(
             .fetch_one(&state.db)
             .await?;
     if last.is_some_and(|t| Utc::now() - t < Duration::hours(1))
-        || s.invited_at.is_some_and(|t| Utc::now() - t < Duration::minutes(10))
+        || s.invited_at
+            .is_some_and(|t| Utc::now() - t < Duration::minutes(10))
     {
-        return Err(AppError::new(StatusCode::TOO_MANY_REQUESTS, "Vừa gửi email cho người này, thử lại sau ít phút"));
+        return Err(AppError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Vừa gửi email cho người này, thử lại sau ít phút",
+        ));
     }
     invite(&state, &env, &s, true).await;
     Ok(Json(json!({ "ok": true, "to": s.email })))
@@ -1195,7 +1360,14 @@ async fn audit_json(state: &AppState, env: &EnvRow) -> AppResult<Value> {
     let signers = load_signers(state, &env.id).await?;
     let docs = load_docs(state, &env.id).await?;
     let sender = sender_of(state, &env.user_id).await;
-    type EventRow = (i64, Option<String>, String, Option<String>, Option<String>, DateTime<Utc>);
+    type EventRow = (
+        i64,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+        DateTime<Utc>,
+    );
     let events: Vec<EventRow> = sqlx::query_as(
         "SELECT id, signer_id, event, detail, ip, created_at FROM envelope_events WHERE envelope_id = $1 ORDER BY id",
     )
@@ -1266,11 +1438,13 @@ pub async fn sender_file(
 async fn by_token(state: &AppState, token: &str) -> AppResult<(EnvRow, SignerRow)> {
     let gone = || AppError::not_found("Đường dẫn ký không đúng hoặc đã bị thay đổi");
     let (sid, mac) = token.split_once('.').ok_or_else(gone)?;
-    let s: SignerRow = sqlx::query_as(&format!("SELECT {SIGNER_COLS} FROM envelope_signers WHERE id = $1"))
-        .bind(sid)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(gone)?;
+    let s: SignerRow = sqlx::query_as(&format!(
+        "SELECT {SIGNER_COLS} FROM envelope_signers WHERE id = $1"
+    ))
+    .bind(sid)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(gone)?;
     if !envelope_link_ok(&state.cfg.jwt_secret, &s.id, &s.link_nonce, mac) {
         return Err(gone());
     }
@@ -1294,11 +1468,21 @@ pub async fn sign_view(
 ) -> AppResult<Json<Value>> {
     let (env, me) = by_token(&state, &token).await?;
     if me.viewed_at.is_none() {
-        let _ = sqlx::query("UPDATE envelope_signers SET viewed_at = NOW() WHERE id = $1 AND viewed_at IS NULL")
-            .bind(&me.id)
-            .execute(&state.db)
-            .await;
-        event(&state, &env.id, Some(&me.id), "viewed", Value::Null, Some(&headers)).await;
+        let _ = sqlx::query(
+            "UPDATE envelope_signers SET viewed_at = NOW() WHERE id = $1 AND viewed_at IS NULL",
+        )
+        .bind(&me.id)
+        .execute(&state.db)
+        .await;
+        event(
+            &state,
+            &env.id,
+            Some(&me.id),
+            "viewed",
+            Value::Null,
+            Some(&headers),
+        )
+        .await;
     }
     let signers = load_signers(&state, &env.id).await?;
     let sender = sender_of(&state, &env.user_id).await;
@@ -1349,7 +1533,12 @@ pub async fn sign_view(
     })))
 }
 
-async fn file_response(state: &AppState, env: &EnvRow, position: i32, download: bool) -> AppResult<Response> {
+async fn file_response(
+    state: &AppState,
+    env: &EnvRow,
+    position: i32,
+    download: bool,
+) -> AppResult<Response> {
     let (doc_id, title): (String, Option<String>) = sqlx::query_as(
         "SELECT document_id, title FROM envelope_documents WHERE envelope_id = $1 AND position = $2",
     )
@@ -1364,10 +1553,19 @@ async fn file_response(state: &AppState, env: &EnvRow, position: i32, download: 
     let safe: String = base
         .trim_end_matches(".pdf")
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     let safe = safe.trim_matches('-');
-    let name = format!("{}-v{version}.pdf", if safe.is_empty() { "van-ban" } else { safe });
+    let name = format!(
+        "{}-v{version}.pdf",
+        if safe.is_empty() { "van-ban" } else { safe }
+    );
     let disp = if download {
         format!("attachment; filename=\"{name}\"")
     } else {
@@ -1416,11 +1614,19 @@ pub async fn otp_send(
     if s.method != "electronic" {
         return Err(AppError::bad("Người ký này ký bằng USB Token"));
     }
-    if s.otp_last_sent_at.is_some_and(|t| Utc::now() - t < Duration::seconds(60)) {
-        return Err(AppError::new(StatusCode::TOO_MANY_REQUESTS, "Đợi 1 phút rồi gửi lại mã"));
+    if s.otp_last_sent_at
+        .is_some_and(|t| Utc::now() - t < Duration::seconds(60))
+    {
+        return Err(AppError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Đợi 1 phút rồi gửi lại mã",
+        ));
     }
     if s.otp_sent_count >= OTP_MAX_SENDS {
-        return Err(AppError::new(StatusCode::TOO_MANY_REQUESTS, "Đã gửi mã quá nhiều lần. Liên hệ người gửi văn bản."));
+        return Err(AppError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Đã gửi mã quá nhiều lần. Liên hệ người gửi văn bản.",
+        ));
     }
     let code = format!("{:06}", rand::rngs::OsRng.gen_range(0..1_000_000));
     sqlx::query(
@@ -1431,16 +1637,31 @@ pub async fn otp_send(
     .bind(Utc::now() + Duration::minutes(OTP_MINUTES))
     .execute(&state.db)
     .await?;
-    crate::mail::send(&state.cfg, crate::mail::envelope_otp(&state.cfg, &s.email, &s.name, &code, &doc_label(&env)))
-        .await
-        .map_err(|_| AppError::internal("Không gửi được email mã xác thực, thử lại sau"))?;
-    event(&state, &env.id, Some(&s.id), "otp_sent", json!({ "email": s.email }), Some(&headers)).await;
-    Ok(Json(json!({ "ok": true, "email": mask_email(&s.email), "expiresInMinutes": OTP_MINUTES })))
+    crate::mail::send(
+        &state.cfg,
+        crate::mail::envelope_otp(&state.cfg, &s.email, &s.name, &code, &doc_label(&env)),
+    )
+    .await
+    .map_err(|_| AppError::internal("Không gửi được email mã xác thực, thử lại sau"))?;
+    event(
+        &state,
+        &env.id,
+        Some(&s.id),
+        "otp_sent",
+        json!({ "email": s.email }),
+        Some(&headers),
+    )
+    .await;
+    Ok(Json(
+        json!({ "ok": true, "email": mask_email(&s.email), "expiresInMinutes": OTP_MINUTES }),
+    ))
 }
 
 fn mask_email(e: &str) -> String {
     match e.split_once('@') {
-        Some((l, d)) if l.chars().count() > 2 => format!("{}***@{d}", l.chars().take(2).collect::<String>()),
+        Some((l, d)) if l.chars().count() > 2 => {
+            format!("{}***@{d}", l.chars().take(2).collect::<String>())
+        }
         Some((_, d)) => format!("***@{d}"),
         None => e.to_string(),
     }
@@ -1460,7 +1681,9 @@ pub async fn otp_verify(
     let (env, s) = by_token(&state, &token).await?;
     ensure_turn(&env, &s)?;
     let (Some(hash), Some(exp)) = (&s.otp_hash, s.otp_expires_at) else {
-        return Err(AppError::bad("Bấm \"Gửi mã\" để nhận mã xác thực qua email"));
+        return Err(AppError::bad(
+            "Bấm \"Gửi mã\" để nhận mã xác thực qua email",
+        ));
     };
     if Utc::now() > exp {
         return Err(AppError::bad("Mã đã hết hạn, gửi lại mã mới"));
@@ -1480,7 +1703,15 @@ pub async fn otp_verify(
             .bind(&s.id)
             .execute(&state.db)
             .await?;
-        event(&state, &env.id, Some(&s.id), "otp_failed", Value::Null, Some(&headers)).await;
+        event(
+            &state,
+            &env.id,
+            Some(&s.id),
+            "otp_failed",
+            Value::Null,
+            Some(&headers),
+        )
+        .await;
         let left = OTP_MAX_ATTEMPTS - s.otp_attempts - 1;
         return Err(AppError::bad(if left > 0 {
             format!("Mã không đúng, còn {left} lần thử")
@@ -1488,11 +1719,21 @@ pub async fn otp_verify(
             "Mã không đúng. Gửi lại mã mới để thử tiếp".into()
         }));
     }
-    sqlx::query("UPDATE envelope_signers SET otp_verified_at = NOW(), otp_hash = NULL WHERE id = $1")
-        .bind(&s.id)
-        .execute(&state.db)
-        .await?;
-    event(&state, &env.id, Some(&s.id), "otp_verified", json!({ "email": s.email }), Some(&headers)).await;
+    sqlx::query(
+        "UPDATE envelope_signers SET otp_verified_at = NOW(), otp_hash = NULL WHERE id = $1",
+    )
+    .bind(&s.id)
+    .execute(&state.db)
+    .await?;
+    event(
+        &state,
+        &env.id,
+        Some(&s.id),
+        "otp_verified",
+        json!({ "email": s.email }),
+        Some(&headers),
+    )
+    .await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1558,14 +1799,16 @@ pub async fn esign(
 
     // One signer at a time per document: lock it while the files are signed.
     let mut tx = state.db.begin().await?;
-    let locked: String = sqlx::query_scalar("SELECT status FROM envelopes WHERE id = $1 FOR UPDATE")
-        .bind(&env.id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let still: String = sqlx::query_scalar("SELECT status FROM envelope_signers WHERE id = $1 FOR UPDATE")
-        .bind(&s.id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let locked: String =
+        sqlx::query_scalar("SELECT status FROM envelopes WHERE id = $1 FOR UPDATE")
+            .bind(&env.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let still: String =
+        sqlx::query_scalar("SELECT status FROM envelope_signers WHERE id = $1 FOR UPDATE")
+            .bind(&s.id)
+            .fetch_one(&mut *tx)
+            .await?;
     if locked != "in_progress" || still != "pending" {
         return Err(AppError::bad("Văn bản đã thay đổi, tải lại trang"));
     }
@@ -1583,7 +1826,11 @@ pub async fn esign(
             .iter()
             .find(|d| d.position == pos)
             .ok_or_else(|| AppError::internal("envelope file missing"))?;
-        let mine: Vec<Placement> = boxes.iter().filter(|b| b.0 == pos).map(|b| b.1.clone()).collect();
+        let mine: Vec<Placement> = boxes
+            .iter()
+            .filter(|b| b.0 == pos)
+            .map(|b| b.1.clone())
+            .collect();
         let (_, _, key) = latest_version(&state, &d.document_id).await?;
         let pdf = state.storage.read(&key).await?;
         let signed = crate::esign::apply(
@@ -1648,7 +1895,14 @@ async fn after_signed(state: &AppState, env: &EnvRow, s: &SignerRow) -> AppResul
     if remaining > 0 && !sender.email.is_empty() && !s.email.eq_ignore_ascii_case(&sender.email) {
         crate::mail::send_background(
             state,
-            crate::mail::envelope_progress(&state.cfg, &sender.email, &doc_label(env), &s.name, &sender_page(state, &env.id), &s.id),
+            crate::mail::envelope_progress(
+                &state.cfg,
+                &sender.email,
+                &doc_label(env),
+                &s.name,
+                &sender_page(state, &env.id),
+                &s.id,
+            ),
         );
     }
     advance(state, &env.id).await
@@ -1672,8 +1926,15 @@ pub async fn start_job(
         .iter()
         .find(|p| !done.contains(p))
         .ok_or_else(|| AppError::bad("Bạn đã ký hết các file"))?;
-    let mine: Vec<Placement> = boxes.iter().filter(|b| b.0 == pos).map(|b| b.1.clone()).collect();
-    let first = mine.first().ok_or_else(|| AppError::bad("Người ký chưa có ô chữ ký"))?.clone();
+    let mine: Vec<Placement> = boxes
+        .iter()
+        .filter(|b| b.0 == pos)
+        .map(|b| b.1.clone())
+        .collect();
+    let first = mine
+        .first()
+        .ok_or_else(|| AppError::bad("Người ký chưa có ô chữ ký"))?
+        .clone();
     let doc_id: String = sqlx::query_scalar(
         "SELECT document_id FROM envelope_documents WHERE envelope_id = $1 AND position = $2",
     )
@@ -1686,8 +1947,16 @@ pub async fn start_job(
     let jti = generate_jti();
     let idem = generate_id("idem_");
     let expires_at = Utc::now() + Duration::minutes(state.cfg.job_expires_minutes);
-    let launch = issue_launch_jwt(&state.cfg.jwt_secret, &job_id, &state.cfg.api_base(), &jti, state.cfg.launch_ttl_minutes)?;
-    let to_json = |list: &[Placement]| Value::Array(list.iter().map(Placement::to_json).collect()).to_string();
+    let launch = issue_launch_jwt(
+        &state.cfg.jwt_secret,
+        &job_id,
+        &state.cfg.api_base(),
+        &jti,
+        state.cfg.launch_ttl_minutes,
+    )?;
+    let to_json = |list: &[Placement]| {
+        Value::Array(list.iter().map(Placement::to_json).collect()).to_string()
+    };
     let template = pdfsign_core::StampTemplate::default();
     sqlx::query(
         r#"INSERT INTO signing_jobs (
@@ -1711,7 +1980,15 @@ pub async fn start_job(
     .bind(pos)
     .execute(&state.db)
     .await?;
-    event(&state, &env.id, Some(&s.id), "job_started", json!({ "job": job_id, "file": pos }), Some(&headers)).await;
+    event(
+        &state,
+        &env.id,
+        Some(&s.id),
+        "job_started",
+        json!({ "job": job_id, "file": pos }),
+        Some(&headers),
+    )
+    .await;
     Ok(Json(json!({
         "jobId": job_id,
         "deepLink": deep_link(&launch),
@@ -1754,23 +2031,34 @@ fn last_signature_cms(pdf: &[u8]) -> Option<Vec<u8>> {
 /// organisation: its tax code has to appear in the signing certificate.
 /// Called by `jobs::complete` before the signed file is stored.
 pub async fn check_job_certificate(state: &AppState, job_id: &str, pdf: &[u8]) -> AppResult<()> {
-    let sid: Option<String> = sqlx::query_scalar("SELECT envelope_signer_id FROM signing_jobs WHERE id = $1")
-        .bind(job_id)
-        .fetch_one(&state.db)
-        .await?;
+    let sid: Option<String> =
+        sqlx::query_scalar("SELECT envelope_signer_id FROM signing_jobs WHERE id = $1")
+            .bind(job_id)
+            .fetch_one(&state.db)
+            .await?;
     let Some(sid) = sid else { return Ok(()) };
     let row: Option<(String, Option<String>, Option<String>)> =
         sqlx::query_as("SELECT envelope_id, tax_code, org FROM envelope_signers WHERE id = $1")
             .bind(&sid)
             .fetch_optional(&state.db)
             .await?;
-    let Some((env_id, Some(tax), org)) = row else { return Ok(()) };
+    let Some((env_id, Some(tax), org)) = row else {
+        return Ok(());
+    };
     let cms = last_signature_cms(pdf).unwrap_or_default();
     let base = tax.split('-').next().unwrap_or(&tax).to_string();
     if cms.windows(base.len()).any(|w| w == base.as_bytes()) {
         return Ok(());
     }
-    event(state, &env_id, Some(&sid), "cert_rejected", json!({ "taxCode": tax }), None).await;
+    event(
+        state,
+        &env_id,
+        Some(&sid),
+        "cert_rejected",
+        json!({ "taxCode": tax }),
+        None,
+    )
+    .await;
     Err(AppError::coded(
         StatusCode::UNPROCESSABLE_ENTITY,
         "CERT_TAX_MISMATCH",
@@ -1783,11 +2071,12 @@ pub async fn check_job_certificate(state: &AppState, job_id: &str, pdf: &[u8]) -
 
 /// The file position a request job is signing, if it is one.
 pub async fn job_position(state: &AppState, job_id: &str) -> AppResult<Option<(String, i32)>> {
-    let r: Option<(Option<String>, Option<i32>)> =
-        sqlx::query_as("SELECT envelope_signer_id, envelope_doc_position FROM signing_jobs WHERE id = $1")
-            .bind(job_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let r: Option<(Option<String>, Option<i32>)> = sqlx::query_as(
+        "SELECT envelope_signer_id, envelope_doc_position FROM signing_jobs WHERE id = $1",
+    )
+    .bind(job_id)
+    .fetch_optional(&state.db)
+    .await?;
     Ok(r.and_then(|(s, p)| s.map(|s| (s, p.unwrap_or(0)))))
 }
 
@@ -1801,10 +2090,12 @@ pub async fn on_digital_signed(
     sha256: &str,
     cert_meta: Option<&Value>,
 ) -> AppResult<()> {
-    let s: SignerRow = sqlx::query_as(&format!("SELECT {SIGNER_COLS} FROM envelope_signers WHERE id = $1"))
-        .bind(signer_id)
-        .fetch_one(&state.db)
-        .await?;
+    let s: SignerRow = sqlx::query_as(&format!(
+        "SELECT {SIGNER_COLS} FROM envelope_signers WHERE id = $1"
+    ))
+    .bind(signer_id)
+    .fetch_one(&state.db)
+    .await?;
     if s.status != "pending" {
         return Ok(());
     }
@@ -1878,7 +2169,15 @@ pub async fn decline(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    event(&state, &env.id, Some(&s.id), "declined", json!({ "reason": reason }), Some(&headers)).await;
+    event(
+        &state,
+        &env.id,
+        Some(&s.id),
+        "declined",
+        json!({ "reason": reason }),
+        Some(&headers),
+    )
+    .await;
     let sender = sender_of(&state, &env.user_id).await;
     if !sender.email.is_empty() {
         crate::mail::send_background(
@@ -1906,18 +2205,33 @@ pub async fn sign_audit(
 }
 
 async fn logo_response(state: &AppState, user_id: &str) -> AppResult<Response> {
-    let key: Option<String> = sqlx::query_scalar("SELECT company_logo_key FROM users WHERE id = $1")
-        .bind(user_id)
-        .fetch_optional(&state.db)
-        .await?
-        .flatten();
+    let key: Option<String> =
+        sqlx::query_scalar("SELECT company_logo_key FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
     let key = key.ok_or_else(|| AppError::not_found("Chưa có logo"))?;
     let bytes = state.storage.read(&key).await?;
-    let ct = if key.ends_with(".png") { "image/png" } else { "image/jpeg" };
-    Ok(([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "public, max-age=3600")], bytes).into_response())
+    let ct = if key.ends_with(".png") {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, ct),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
-pub async fn sign_logo(State(state): State<AppState>, Path(token): Path<String>) -> AppResult<Response> {
+pub async fn sign_logo(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> AppResult<Response> {
     let (env, _) = by_token(&state, &token).await?;
     logo_response(&state, &env.user_id).await
 }
@@ -1934,14 +2248,19 @@ async fn by_code(state: &AppState, code: &str) -> AppResult<EnvRow> {
         .filter(|c| c.is_ascii_alphanumeric())
         .take(16)
         .collect();
-    sqlx::query_as::<_, EnvRow>(&format!("SELECT {ENV_COLS} FROM envelopes WHERE verify_code = $1"))
-        .bind(&code)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("Không tìm thấy văn bản với mã xác minh này"))
+    sqlx::query_as::<_, EnvRow>(&format!(
+        "SELECT {ENV_COLS} FROM envelopes WHERE verify_code = $1"
+    ))
+    .bind(&code)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("Không tìm thấy văn bản với mã xác minh này"))
 }
 
-pub async fn verify_view(State(state): State<AppState>, Path(code): Path<String>) -> AppResult<Json<Value>> {
+pub async fn verify_view(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> AppResult<Json<Value>> {
     let env = by_code(&state, &code).await?;
     let t = doc_type(&env.doc_type);
     let sender = sender_of(&state, &env.user_id).await;
@@ -1985,9 +2304,16 @@ pub async fn verify_check(
 ) -> AppResult<Json<Value>> {
     let env = by_code(&state, &code).await?;
     let mut bytes = None;
-    while let Some(field) = multipart.next_field().await.map_err(|e| AppError::bad(e.to_string()))? {
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError::bad(e.to_string()))?
+    {
         if field.name() == Some("file") {
-            let b = field.bytes().await.map_err(|e| AppError::bad(e.to_string()))?;
+            let b = field
+                .bytes()
+                .await
+                .map_err(|e| AppError::bad(e.to_string()))?;
             bytes = Some(b);
         }
     }
@@ -1995,18 +2321,37 @@ pub async fn verify_check(
     let sha = sha_hex(&bytes);
     for d in load_docs(&state, &env.id).await? {
         if d.final_sha256.as_deref() == Some(sha.as_str()) {
-            return Ok(Json(json!({ "result": "final", "file": d.title, "sha256": sha })));
+            return Ok(Json(
+                json!({ "result": "final", "file": d.title, "sha256": sha }),
+            ));
         }
-        let keys: Vec<(i32, String)> = sqlx::query_as(
-            "SELECT version, storage_key FROM document_versions WHERE document_id = $1 ORDER BY version DESC",
+        let keys: Vec<(String, i32, String, Option<String>)> = sqlx::query_as(
+            "SELECT id, version, storage_key, sha256 FROM document_versions WHERE document_id = $1 ORDER BY version DESC",
         )
         .bind(&d.document_id)
         .fetch_all(&state.db)
         .await?;
-        let latest = keys.first().map(|k| k.0);
-        for (ver, key) in keys {
-            if let Ok(b) = state.storage.read(&key).await {
-                if sha_hex(&b) == sha {
+        let latest = keys.first().map(|k| k.1);
+        for (ver_id, ver, key, known) in keys {
+            // Hashes are kept in the database; a version is read from disk once at most.
+            let ver_sha = match known {
+                Some(h) => Some(h),
+                None => match state.storage.read(&key).await {
+                    Ok(b) => {
+                        let h = sha_hex(&b);
+                        let _ =
+                            sqlx::query("UPDATE document_versions SET sha256 = $2 WHERE id = $1")
+                                .bind(&ver_id)
+                                .bind(&h)
+                                .execute(&state.db)
+                                .await;
+                        Some(h)
+                    }
+                    Err(_) => None,
+                },
+            };
+            {
+                if ver_sha.as_deref() == Some(sha.as_str()) {
                     let result = if d.original_sha256.as_deref() == Some(sha.as_str()) {
                         "original"
                     } else if Some(ver) == latest && env.status == "completed" {
@@ -2014,7 +2359,9 @@ pub async fn verify_check(
                     } else {
                         "intermediate"
                     };
-                    return Ok(Json(json!({ "result": result, "file": d.title, "version": ver, "sha256": sha })));
+                    return Ok(Json(
+                        json!({ "result": result, "file": d.title, "version": ver, "sha256": sha }),
+                    ));
                 }
             }
         }
@@ -2022,7 +2369,10 @@ pub async fn verify_check(
     Ok(Json(json!({ "result": "none", "sha256": sha })))
 }
 
-pub async fn verify_logo(State(state): State<AppState>, Path(code): Path<String>) -> AppResult<Response> {
+pub async fn verify_logo(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> AppResult<Response> {
     let env = by_code(&state, &code).await?;
     logo_response(&state, &env.user_id).await
 }
@@ -2037,7 +2387,9 @@ pub async fn branding_get(State(state): State<AppState>, user: AuthUser) -> AppR
             .bind(&user.0.id)
             .fetch_one(&state.db)
             .await?;
-    Ok(Json(json!({ "companyName": name, "hasLogo": logo.is_some() })))
+    Ok(Json(
+        json!({ "companyName": name, "hasLogo": logo.is_some() }),
+    ))
 }
 
 pub async fn branding_logo(State(state): State<AppState>, user: AuthUser) -> AppResult<Response> {
@@ -2053,12 +2405,32 @@ pub async fn branding_save(
     let mut name: Option<String> = None;
     let mut logo: Option<Vec<u8>> = None;
     let mut remove = false;
-    while let Some(field) = multipart.next_field().await.map_err(|e| AppError::bad(e.to_string()))? {
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError::bad(e.to_string()))?
+    {
         match field.name() {
-            Some("companyName") => name = Some(field.text().await.map_err(|e| AppError::bad(e.to_string()))?),
-            Some("removeLogo") => remove = field.text().await.map(|t| t == "1" || t == "true").unwrap_or(false),
+            Some("companyName") => {
+                name = Some(
+                    field
+                        .text()
+                        .await
+                        .map_err(|e| AppError::bad(e.to_string()))?,
+                )
+            }
+            Some("removeLogo") => {
+                remove = field
+                    .text()
+                    .await
+                    .map(|t| t == "1" || t == "true")
+                    .unwrap_or(false)
+            }
             Some("logo") => {
-                let b = field.bytes().await.map_err(|e| AppError::bad(e.to_string()))?;
+                let b = field
+                    .bytes()
+                    .await
+                    .map_err(|e| AppError::bad(e.to_string()))?;
                 if !b.is_empty() {
                     logo = Some(b.to_vec());
                 }
@@ -2069,7 +2441,11 @@ pub async fn branding_save(
     if let Some(b) = &logo {
         let plan = crate::plans::limits(&state, &user.0.id).await?.plan;
         if plan == PLAN_FREE {
-            return Err(AppError::coded(StatusCode::PAYMENT_REQUIRED, "PRO_ONLY", "Logo công ty dành cho gói Pro"));
+            return Err(AppError::coded(
+                StatusCode::PAYMENT_REQUIRED,
+                "PRO_ONLY",
+                "Logo công ty dành cho gói Pro",
+            ));
         }
         if b.len() > 512 * 1024 {
             return Err(AppError::bad("Logo tối đa 512 KB"));
@@ -2093,8 +2469,16 @@ pub async fn branding_save(
             .await?;
     }
     if let Some(b) = logo {
-        let ext = if b.starts_with(b"\x89PNG\r\n\x1a\n") { "png" } else { "jpg" };
-        let key = format!("branding/{}/logo-{}.{ext}", user.0.id, Utc::now().timestamp());
+        let ext = if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "png"
+        } else {
+            "jpg"
+        };
+        let key = format!(
+            "branding/{}/logo-{}.{ext}",
+            user.0.id,
+            Utc::now().timestamp()
+        );
         state.storage.upload(&key, &b).await?;
         sqlx::query("UPDATE users SET company_logo_key = $2 WHERE id = $1")
             .bind(&user.0.id)
@@ -2121,7 +2505,15 @@ pub async fn housekeeping(state: &AppState) -> anyhow::Result<(usize, usize)> {
         if !sender.email.is_empty() {
             crate::mail::send_background(
                 state,
-                crate::mail::envelope_stopped(&state.cfg, &sender.email, &sender.display, &doc_label(env), &sender.display, true, &env.id),
+                crate::mail::envelope_stopped(
+                    &state.cfg,
+                    &sender.email,
+                    &sender.display,
+                    &doc_label(env),
+                    &sender.display,
+                    true,
+                    &env.id,
+                ),
             );
         }
     }
@@ -2172,7 +2564,15 @@ pub async fn housekeeping(state: &AppState) -> anyhow::Result<(usize, usize)> {
                 ),
             );
         }
-        event(state, &env.id, None, "expiry_notice", json!({ "days": days }), None).await;
+        event(
+            state,
+            &env.id,
+            None,
+            "expiry_notice",
+            json!({ "days": days }),
+            None,
+        )
+        .await;
         sqlx::query("UPDATE envelopes SET expiry_notice_stage = $2 WHERE id = $1")
             .bind(&env.id)
             .bind(stage)

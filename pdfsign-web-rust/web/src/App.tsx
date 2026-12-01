@@ -32,6 +32,7 @@ const EnvelopesPage = lazy(() => import("./pages/EnvelopesPage"));
 const EnvelopeNewPage = lazy(() => import("./pages/EnvelopeNewPage"));
 const AuditPage = lazy(() => import("./pages/AuditPage"));
 const SignRequestPage = lazy(() => import("./pages/public/SignRequestPage"));
+const VerifyEmailPage = lazy(() => import("./pages/VerifyEmailPage"));
 const VerifyDocPage = lazy(() => import("./pages/public/VerifyDocPage"));
 
 const pageFallback = (
@@ -245,6 +246,7 @@ export default function App() {
           />
         ))}
         <Route path="/yeu-cau-ky/*" element={<OldEnvelopeLink />} />
+        <Route path="/xac-minh-email" element={<Suspense fallback={pageFallback}><VerifyEmailPage user={user} onUser={setUser} /></Suspense>} />
         <Route path="/xm/:code" element={<Suspense fallback={pageFallback}><VerifyDocPage /></Suspense>} />
         <Route path="/ky/:token" element={<Suspense fallback={pageFallback}><SignRequestPage /></Suspense>} />
         <Route path="/ky/:token/chung-tu" element={<Suspense fallback={pageFallback}><AuditPage owner={false} /></Suspense>} />
