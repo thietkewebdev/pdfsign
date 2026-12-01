@@ -44,6 +44,8 @@ env:
   SEPAY_ACCOUNT_NAME: CONG TY DIGITECH
   # Signed documents: no live timestamp authority in tests
   ESIGN_TIMESTAMP: "0"
+  # All suites hit one server from one IP, back to back
+  RATE_LIMIT_PER_MINUTE: "5000"
 
 jobs:
   linux:

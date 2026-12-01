@@ -161,7 +161,11 @@ pub fn app(state: AppState) -> axum::Router {
             },
         ))
         .layer(crate::ratelimit::RateLimitLayer::new(
-            120,
+            // Requests per client IP per minute (an office behind one IP shares it).
+            std::env::var("RATE_LIMIT_PER_MINUTE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(300),
             Duration::from_secs(60),
         ))
         .layer(TraceLayer::new_for_http())
