@@ -85,17 +85,26 @@ fn ui_err(e: impl std::fmt::Display) -> UiError {
 }
 
 fn ui_app_err(e: AppError) -> UiError {
-    let code = e.code_str().to_string();
-    let message = e.to_string();
+    let mut code = e.code_str().to_string();
+    let mut message = e.to_string();
     support_log(&format!("ERROR [{code}] {message}"));
+    // Token errors raised while signing arrive as "PIN_INCORRECT: Mã PIN…": surface the code
+    // (the app reacts to PIN_*) and show only the sentence.
+    if let Some((head, rest)) = message.split_once(": ") {
+        if !head.is_empty() && head.chars().all(|c| c.is_ascii_uppercase() || c == '_') {
+            code = head.to_string();
+            message = rest.to_string();
+        }
+    }
     UiError { code, message }
 }
 
 impl From<TokenError> for UiError {
     fn from(e: TokenError) -> Self {
+        support_log(&format!("ERROR [{}] {}", e.code.as_str(), e.detail));
         UiError {
             code: e.code.as_str().into(),
-            message: e.code.message_vi().into(),
+            message: e.user_message(),
         }
     }
 }

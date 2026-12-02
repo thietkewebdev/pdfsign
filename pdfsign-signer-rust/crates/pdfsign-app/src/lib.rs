@@ -15,7 +15,7 @@ use thiserror::Error;
 pub enum AppError {
     #[error("{0}")]
     Core(#[from] pdfsign_core::Error),
-    #[error("{}: {}", .0.code.as_str(), .0.code.message_vi())]
+    #[error("{}", .0.user_message())]
     Token(#[from] pdfsign_token::TokenError),
     #[error("lỗi đọc/ghi file: {0}")]
     Io(#[from] std::io::Error),

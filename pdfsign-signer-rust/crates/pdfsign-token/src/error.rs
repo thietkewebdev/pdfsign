@@ -72,6 +72,57 @@ impl TokenError {
             detail: detail.into(),
         }
     }
+
+    /// What to show the user. Known cases keep their fixed wording; a general or device error
+    /// says what actually went wrong (in Vietnamese when we know the cause) plus the raw code,
+    /// so support can tell drivers apart instead of reading "Đã xảy ra lỗi".
+    pub fn user_message(&self) -> String {
+        match self.code {
+            ErrorCode::General | ErrorCode::DeviceError => {
+                let why = hint_for(&self.detail);
+                let lead = match (self.code, why) {
+                    (_, Some(h)) => format!("Không ký được: {h}."),
+                    (ErrorCode::DeviceError, None) => self.code.message_vi().to_string(),
+                    _ => "Không ký được: driver của token báo lỗi.".to_string(),
+                };
+                if self.detail.is_empty() {
+                    lead
+                } else {
+                    format!("{lead} (Mã lỗi: {})", self.detail)
+                }
+            }
+            _ => self.code.message_vi().to_string(),
+        }
+    }
+}
+
+/// Vietnamese cause for the error codes token drivers actually return.
+fn hint_for(detail: &str) -> Option<&'static str> {
+    let table: &[(&str, &str)] = &[
+        ("only RSA", "chứng thư trên token dùng khóa ECDSA, PDFSign hiện chỉ ký được chứng thư RSA"),
+        ("no private key", "token có chứng thư nhưng không tìm thấy khóa bí mật đi kèm. Thử rút token cắm lại, hoặc dùng phần mềm của nhà cung cấp để kiểm tra chứng thư"),
+        ("CKR_FunctionFailed", "driver token báo thao tác thất bại. Rút token cắm lại rồi thử lại, nếu vẫn lỗi hãy đóng phần mềm quản lý token của nhà cung cấp"),
+        ("CKR_GeneralError", "driver token gặp lỗi bên trong. Rút token cắm lại, nếu vẫn lỗi hãy cài lại phần mềm token của nhà cung cấp"),
+        ("CKR_KeyFunctionNotPermitted", "khóa trên token không được phép dùng để ký"),
+        ("CKR_KeyHandleInvalid", "không dùng được khóa ký trên token (token vừa bị rút hoặc driver đã khởi động lại)"),
+        ("CKR_MechanismInvalid", "token không hỗ trợ kiểu ký RSA SHA-256"),
+        ("CKR_FunctionNotSupported", "driver token không hỗ trợ thao tác ký này"),
+        ("CKR_SessionHandleInvalid", "phiên làm việc với token bị đóng, có thể phần mềm khác đang dùng token"),
+        ("CKR_SessionClosed", "phiên làm việc với token bị đóng, có thể phần mềm khác đang dùng token"),
+        ("CKR_SessionCount", "token đang mở quá nhiều phiên. Đóng phần mềm khác đang dùng token rồi thử lại"),
+        ("CKR_UserAlreadyLoggedIn", "token đang được phần mềm khác đăng nhập. Đóng phần mềm đó rồi thử lại"),
+        ("CKR_UserAnotherAlreadyLoggedIn", "token đang được phần mềm khác đăng nhập. Đóng phần mềm đó rồi thử lại"),
+        ("CKR_ArgumentsBad", "driver token không nhận dữ liệu ký PDFSign gửi"),
+        ("CKR_DataLenRange", "driver token không nhận độ dài dữ liệu ký"),
+        ("CKR_DeviceMemory", "token hết bộ nhớ"),
+        ("CKR_DeviceError", "lỗi thiết bị token. Rút token cắm lại hoặc đổi cổng USB"),
+        ("CKR_TokenWriteProtected", "token đang ở chế độ chỉ đọc"),
+        ("CKR_CryptokiNotInitialized", "driver token chưa khởi động được. Đóng app rồi mở lại"),
+    ];
+    table
+        .iter()
+        .find(|(k, _)| detail.contains(k))
+        .map(|(_, v)| *v)
 }
 
 pub type Result<T> = std::result::Result<T, TokenError>;
@@ -99,6 +150,35 @@ impl From<CkError> for TokenError {
             CkError::LibraryLoading(_) | CkError::MissingSymbol(_) => ErrorCode::NoPkcs11Dll,
             _ => ErrorCode::General,
         };
-        TokenError::new(code, e.to_string())
+        // Short and stable ("Sign → CKR_FunctionFailed") instead of cryptoki's paragraph.
+        let detail = match &e {
+            CkError::Pkcs11(rv, func) => format!("{func:?} → CKR_{rv:?}"),
+            _ => e.to_string(),
+        };
+        TokenError::new(code, detail)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn general_errors_say_why() {
+        let e = TokenError::new(ErrorCode::General, "Sign → CKR_FunctionFailed");
+        let m = e.user_message();
+        assert!(
+            m.starts_with("Không ký được: driver token báo thao tác thất bại"),
+            "{m}"
+        );
+        assert!(m.contains("(Mã lỗi: Sign → CKR_FunctionFailed)"));
+        let e = TokenError::new(ErrorCode::General, "Login → CKR_SomethingNew");
+        assert_eq!(
+            e.user_message(),
+            "Không ký được: driver của token báo lỗi. (Mã lỗi: Login → CKR_SomethingNew)"
+        );
+        // Known cases keep their own wording.
+        let e = TokenError::new(ErrorCode::PinIncorrect, "Login → CKR_PinIncorrect");
+        assert_eq!(e.user_message(), ErrorCode::PinIncorrect.message_vi());
     }
 }

@@ -72,8 +72,11 @@ function redrawBoxes() {
 
 /* ---------- queue ---------- */
 
+/** Errors come as "CODE: câu tiếng Việt"; the code is for the app, the sentence for people. */
+const plainError = (s) => String(s || "").replace(/^[A-Z][A-Z_]+: /, "");
+
 function metaText(f) {
-  if (f.status === "err" || f.status === "skip") return f.result?.error || f.error || "Chưa ký";
+  if (f.status === "err" || f.status === "skip") return plainError(f.result?.error || f.error) || "Chưa ký";
   if (f.status === "ok") {
     const r = f.result;
     const warn = r.warnings?.length ? ` · ${r.warnings.length} cảnh báo` : "";
@@ -657,7 +660,7 @@ async function doSign(pin) {
       openPinModal({ files: batch, error: errText(failure) });
       if (code === "PIN_LOCKED") scanTokens().catch(() => {});
     } else {
-      setStatus(`${code ? code + ": " : ""}${errText(failure)}`, "err");
+      setStatus(errText(failure), "err");
       toast(errText(failure), 6000);
     }
     return;
@@ -702,7 +705,7 @@ function finishRun(batch, results, ms) {
     const b = document.createElement("b");
     b.textContent = fileName(r.input);
     const s = document.createElement("span");
-    s.textContent = r.error || "Lỗi không rõ";
+    s.textContent = plainError(r.error) || "Lỗi không rõ";
     li.append(b, s);
     ul.append(li);
   });

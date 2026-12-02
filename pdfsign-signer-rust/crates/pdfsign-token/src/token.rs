@@ -467,8 +467,9 @@ impl TokenSigner {
 }
 
 fn err_string(e: CkError) -> String {
+    // "CODE: message": the job runner and the app read the code, the user reads the message.
     let te: TokenError = e.into();
-    format!("{}: {}", te.code.as_str(), te.detail)
+    format!("{}: {}", te.code.as_str(), te.user_message())
 }
 
 fn is_mechanism_unsupported(e: &CkError) -> bool {
