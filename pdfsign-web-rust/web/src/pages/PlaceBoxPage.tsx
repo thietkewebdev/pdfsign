@@ -72,6 +72,7 @@ export default function PlaceBoxPage() {
   const [showAppHint, setShowAppHint] = useState(false);
   const [guide, setGuide] = useState<"first" | "stuck" | null>(null);
   const [appOpened, setAppOpened] = useState(false);
+  const [launched, setLaunched] = useState(false);
   const deepLinkRef = useRef("");
   const hintTimer = useRef(0);
   const appOpenedRef = useRef(false);
@@ -353,6 +354,7 @@ export default function PlaceBoxPage() {
       setPhase("waiting");
       setSelection(null);
       setAppOpened(false);
+      setLaunched(false);
       appOpenedRef.current = false;
       deepLinkRef.current = res.deepLink;
       // First time on this computer: show how to install before sending a link that would do nothing.
@@ -374,6 +376,7 @@ export default function PlaceBoxPage() {
   function launchApp() {
     if (!deepLinkRef.current) return;
     setGuide(null);
+    setLaunched(true);
     window.location.href = deepLinkRef.current;
     window.clearTimeout(hintTimer.current);
     hintTimer.current = window.setTimeout(() => {
@@ -670,9 +673,13 @@ export default function PlaceBoxPage() {
             <div className="sign-wait">
               <span className="spinner" aria-hidden="true" />
               <div>
-                <strong>{appOpened ? "Đang ký trên app PDFSign" : "Đang mở app PDFSign…"}</strong>
+                <strong>{appOpened ? "Đang ký trên app PDFSign" : launched ? "Đang mở app PDFSign…" : "Cài app PDFSign để ký"}</strong>
                 <div className="tiny" style={{ color: "#cbd5e1" }}>
-                  {appOpened ? "Nhập mã PIN token trong cửa sổ PDFSign. Trang này tự cập nhật khi ký xong." : "Trình duyệt hỏi “Mở PDFSign?” thì chọn Mở."}
+                  {appOpened
+                    ? "Nhập mã PIN token trong cửa sổ PDFSign. Trang này tự cập nhật khi ký xong."
+                    : launched
+                      ? "Trình duyệt hỏi “Mở PDFSign?” thì chọn Mở."
+                      : "Làm theo 3 bước trong khung hướng dẫn. Phiên ký vẫn giữ nguyên."}
                 </div>
               </div>
             </div>
