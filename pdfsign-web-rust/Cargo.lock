@@ -1565,7 +1565,7 @@ dependencies = [
 
 [[package]]
 name = "pdfsign-core"
-version = "0.4.0"
+version = "0.4.5"
 dependencies = [
  "chrono",
  "cmpv2",

@@ -33,7 +33,7 @@ const TROUBLE = [
   },
   {
     q: "Windows SmartScreen / Chrome chặn file",
-    a: 'Chrome/Edge: bấm mũi tên ▼ cạnh file tải xuống và chọn Keep. SmartScreen: "More info" rồi "Run anyway".',
+    a: "Chrome báo tệp đáng ngờ: nhấn Ctrl+J mở danh sách tải xuống, bấm vào PDFSign-setup.exe rồi chọn Giữ lại / Tải xuống (Keep). Windows hiện khung xanh SmartScreen: bấm More info (Thông tin thêm) rồi Run anyway (Vẫn chạy). Lý do: app còn mới, ít người tải nên Chrome và Windows chưa có dữ liệu uy tín về file.",
   },
   {
     q: "Có cần quyền Administrator không?",
