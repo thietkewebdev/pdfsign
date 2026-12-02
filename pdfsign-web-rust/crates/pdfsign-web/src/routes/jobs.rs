@@ -125,8 +125,19 @@ pub async fn create(
         .fetch_optional(&state.db)
         .await?
     };
-    let (doc_id, _public_id, _uid, _gid) =
+    let (doc_id, _public_id, uid, gid) =
         doc.ok_or_else(|| AppError::not_found("Không tìm thấy tài liệu"))?;
+    // Has the PDFSign app ever opened a job for this account (or guest)? If not, the web shows
+    // the install steps before launching, instead of a link that silently does nothing.
+    let app_seen: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS (SELECT 1 FROM signing_jobs j JOIN documents d ON d.id = j.document_id
+                          WHERE j.launch_used_at IS NOT NULL
+                            AND (($1::TEXT IS NOT NULL AND d.user_id = $1) OR ($2::TEXT IS NOT NULL AND d.guest_id = $2)))"#,
+    )
+    .bind(uid.as_deref())
+    .bind(gid.as_deref())
+    .fetch_one(&state.db)
+    .await?;
     let (template, seal_key, signature_key) = crate::routes::templates::resolve_for_job(
         &state,
         user.0.as_ref().map(|u| u.id.as_str()),
@@ -197,6 +208,7 @@ pub async fn create(
             "idempotencyKey": idem,
             "guestRemaining": guest_remaining,
             "guestLimit": GUEST_FREE_LIMIT,
+            "appSeen": app_seen,
         })),
     ))
 }
@@ -877,6 +889,8 @@ pub async fn status(
     Ok(Json(json!({
         "status": status,
         "errorCode": job.last_error_code,
+        // The app fetched this job: it is installed and running.
+        "appOpened": job.launch_used_at.is_some(),
         "signer": signer,
         "signatureCount": count(&job.signatures_json).max(1),
         "initialsCount": count(&job.initials_json),

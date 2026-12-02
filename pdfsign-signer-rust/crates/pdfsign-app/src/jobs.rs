@@ -256,7 +256,12 @@ pub fn sign_bytes(
     // Never save a file whose new signatures do not check out (e.g. a token driver that handed
     // us a key not belonging to the certificate): say so instead.
     let reports = pdfsign_core::verify_pdf(&pdf)?;
-    if let Some(bad) = reports.iter().rev().take(new_sigs_count(job)).find(|r| !r.is_intact()) {
+    if let Some(bad) = reports
+        .iter()
+        .rev()
+        .take(new_sigs_count(job))
+        .find(|r| !r.is_intact())
+    {
         return Err(AppError::Other(format!(
             "chữ ký vừa tạo không khớp với chứng thư ({}). Token có thể đang dùng khóa của chứng thư khác: chọn đúng chứng thư hoặc liên hệ nhà cung cấp token.",
             bad.field_name

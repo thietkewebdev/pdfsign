@@ -4,6 +4,7 @@ import * as pdfjs from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { api, ApiError, Doc } from "../api";
 import StampPreview from "../components/StampPreview";
+import AppGuide, { appSeenHere, rememberAppSeen } from "../components/AppGuide";
 import { WINDOWS_INSTALLER_URL } from "../homeContent";
 import { listTemplates, PreviewRequest, TemplateList } from "../stamp";
 import { useToast } from "../toast";
@@ -19,6 +20,7 @@ type PageSize = { w: number; h: number };
 type JobStatus = {
   status: string;
   errorCode?: string | null;
+  appOpened?: boolean;
   signedDownloadUrl?: string | null;
   signer?: { cn?: string | null; org?: string | null; issuer?: string | null } | null;
   signatureCount?: number;
@@ -30,7 +32,8 @@ const DEFAULT_RECT: Rect = { x: 0.6, y: 0.06, w: 0.34, h: 0.1 };
 const MIN_W = 0.06;
 const MIN_H = 0.025;
 const MAX_SIGS = 10;
-const APP_HINT_MS = 10_000;
+/** Without a sign of the app this long after launching, explain what to do. */
+const APP_HINT_MS = 7_000;
 
 const INITIAL_SPOTS: { value: string; label: string; rect: Rect }[] = [
   { value: "br", label: "Góc dưới phải", rect: { x: 0.8, y: 0.025, w: 0.15, h: 0.045 } },
@@ -67,6 +70,11 @@ export default function PlaceBoxPage() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<JobStatus | null>(null);
   const [showAppHint, setShowAppHint] = useState(false);
+  const [guide, setGuide] = useState<"first" | "stuck" | null>(null);
+  const [appOpened, setAppOpened] = useState(false);
+  const deepLinkRef = useRef("");
+  const hintTimer = useRef(0);
+  const appOpenedRef = useRef(false);
   const [appOutdated, setAppOutdated] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -293,6 +301,14 @@ export default function PlaceBoxPage() {
     if (pollStop.current) return;
     try {
       const s = await api<JobStatus>(`/jobs/${jobId}/status`);
+      if (s.appOpened) {
+        appOpenedRef.current = true;
+        setAppOpened(true);
+        setGuide(null);
+        setShowAppHint(false);
+        window.clearTimeout(hintTimer.current);
+        rememberAppSeen();
+      }
       if (s.signedDownloadUrl) {
         setResult(s);
         setPhase("done");
@@ -325,7 +341,7 @@ export default function PlaceBoxPage() {
     pollStop.current = false;
     try {
       const ordered = [...boxes].sort((a, b) => b.page - a.page || a.id - b.id);
-      const res = await api<{ jobId: string; deepLink: string }>("/jobs", {
+      const res = await api<{ jobId: string; deepLink: string; appSeen?: boolean }>("/jobs", {
         method: "POST",
         body: JSON.stringify({
           documentId: doc.id,
@@ -336,10 +352,12 @@ export default function PlaceBoxPage() {
       });
       setPhase("waiting");
       setSelection(null);
-      window.location.href = res.deepLink;
-      window.setTimeout(() => {
-        if (!pollStop.current) setShowAppHint(true);
-      }, APP_HINT_MS);
+      setAppOpened(false);
+      appOpenedRef.current = false;
+      deepLinkRef.current = res.deepLink;
+      // First time on this computer: show how to install before sending a link that would do nothing.
+      if (res.appSeen || appSeenHere()) launchApp();
+      else setGuide("first");
       void pollJob(res.jobId);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Lỗi";
@@ -353,10 +371,24 @@ export default function PlaceBoxPage() {
     }
   }
 
+  function launchApp() {
+    if (!deepLinkRef.current) return;
+    setGuide(null);
+    window.location.href = deepLinkRef.current;
+    window.clearTimeout(hintTimer.current);
+    hintTimer.current = window.setTimeout(() => {
+      if (pollStop.current) return;
+      setShowAppHint(true);
+      if (!appOpenedRef.current) setGuide("stuck");
+    }, APP_HINT_MS);
+  }
+
   function cancelWaiting() {
     pollStop.current = true;
+    window.clearTimeout(hintTimer.current);
     setPhase("edit");
     setShowAppHint(false);
+    setGuide(null);
   }
 
   // --- render ---------------------------------------------------------------------------------
@@ -630,20 +662,24 @@ export default function PlaceBoxPage() {
         </aside>
       </div>
 
+      {phase === "waiting" && guide && <AppGuide mode={guide} onLaunch={launchApp} onClose={() => setGuide(null)} />}
+
       <div className="sign-sticky-bar" role="region" aria-label="Ký">
         {phase === "waiting" ? (
           <>
             <div className="sign-wait">
               <span className="spinner" aria-hidden="true" />
               <div>
-                <strong>Đang chờ ký trên app PDFSign</strong>
-                <div className="tiny" style={{ color: "#cbd5e1" }}>Nhập mã PIN token trong cửa sổ PDFSign vừa mở.</div>
+                <strong>{appOpened ? "Đang ký trên app PDFSign" : "Đang mở app PDFSign…"}</strong>
+                <div className="tiny" style={{ color: "#cbd5e1" }}>
+                  {appOpened ? "Nhập mã PIN token trong cửa sổ PDFSign. Trang này tự cập nhật khi ký xong." : "Trình duyệt hỏi “Mở PDFSign?” thì chọn Mở."}
+                </div>
               </div>
             </div>
-            {showAppHint && (
-              <a className="btn btn-ghost" href={WINDOWS_INSTALLER_URL}>
-                Chưa có app? Tải PDFSign
-              </a>
+            {!appOpened && (showAppHint || guide === null) && (
+              <button type="button" className="btn btn-ghost" onClick={() => setGuide(showAppHint ? "stuck" : "first")}>
+                Chưa có app? Xem cách cài
+              </button>
             )}
             <button type="button" className="btn btn-ghost" onClick={cancelWaiting}>
               Hủy
