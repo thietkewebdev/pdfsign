@@ -20,6 +20,9 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 chrono = { workspace = true }
 sha2 = { workspace = true }
+hmac = "0.12"
+sha1 = "0.10"
+subtle = "2"
 hex = { workspace = true }
 rand = { workspace = true }
 base64 = { workspace = true }
@@ -27,7 +30,7 @@ base64 = { workspace = true }
 axum = { version = "0.8", features = ["multipart", "macros"] }
 axum-extra = { version = "0.10", features = ["cookie"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["cors", "fs", "trace", "limit"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace", "limit", "set-header"] }
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "chrono", "uuid", "migrate"] }
 argon2 = "0.5"
 password-hash = "0.5"
@@ -37,4 +40,16 @@ url = "2"
 time = "0.3"
 dotenvy = "0.15"
 jsonwebtoken = "9"
+# Already in the build via pdfsign-core (TSA/LTV); used for DigiMail + Google OAuth.
+ureq = "3"
+# Platform e-signature key (PAdES seal for OTP-verified electronic signatures).
+rsa = { version = "0.9", features = ["sha2"] }
+x509-cert = { version = "0.2", features = ["builder"] }
+der = "0.7"
+# Verification footer + QR stamped on PDFs before signing.
+lopdf = { version = "0.47", default-features = false }
+qrcode = { version = "0.14", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+unicode-normalization = "0.1"
+spki = "0.7"
 

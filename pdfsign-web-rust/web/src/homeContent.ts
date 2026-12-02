@@ -6,10 +6,12 @@
  * free-account quota). Server guest limit stays unchanged.
  */
 
-export const WINDOWS_INSTALLER_URL =
-  "https://github.com/thietkewebdev/pdfsign/releases/download/v0.2.1/PDFSign_0.2.1_x64-setup.exe";
+/** Same-origin installer hosted from DOWNLOADS_DIR (see server `/downloads/*`). */
+export const WINDOWS_INSTALLER_URL = "/downloads/PDFSign-setup.exe";
 
-export const WINDOWS_INSTALL_GUIDE_URL = "/#tai-app";
+export const WINDOWS_APP_VERSION = "0.4.6";
+
+export const WINDOWS_INSTALL_GUIDE_URL = "/signer";
 
 export type HomeFacts = {
   /** e.g. 7 — "File tự xóa sau 7 ngày" */
@@ -46,7 +48,8 @@ export type HomeFacts = {
 export const HOME_FACTS: HomeFacts = {
   fileRetentionDays: 2,
   dataLocation: null,
-  windowsAppSizeMb: null,
+  // From CI NSIS artifact PDFSign_0.3.4_x64-setup.exe (8798117 bytes ≈ 8.4 MiB).
+  windowsAppSizeMb: 8.4,
   statsSignedFiles: null,
   statsCompanies: null,
   testimonial: null,
@@ -68,11 +71,12 @@ export const HOME = {
     email: "info@pdfsign.vn",
   },
   nav: [
-    { href: "/#cach-hoat-dong", label: "Cách hoạt động" },
-    { href: "/#tinh-nang", label: "Tính năng" },
-    { href: "/#bao-mat", label: "Bảo mật" },
-    { href: "/#bang-gia", label: "Bảng giá" },
-    { href: "/#faq", label: "Hỏi đáp" },
+    { href: "/sign-pdf", label: "Ký PDF online" },
+    { href: "/ky-hop-dong-online", label: "Ký hợp đồng" },
+    { href: "/#why-pdfsign", label: "Tính năng" },
+    { href: "/#pricing", label: "Bảng giá" },
+    { href: "/blog", label: "Hướng dẫn" },
+    { href: "/signer", label: "Tải phần mềm" },
   ],
   hero: {
     badge: "Dùng được với token Viettel-CA, VNPT-CA, BKAV-CA, FastCA",
@@ -163,7 +167,7 @@ export const HOME = {
       },
       {
         title: "File tự xóa sau khi hết hạn lưu",
-        body: "Bạn có thể xóa ngay sau khi tải file về.",
+        body: "Gói Miễn phí tự xóa sau 2 ngày. Gói Pro lưu lâu dài, bạn xóa lúc nào cũng được.",
         fact: "fileRetentionDays" as const,
       },
       {
@@ -213,11 +217,11 @@ export const HOME = {
       },
       {
         q: "Gói miễn phí được ký bao nhiêu file?",
-        a: "Khách chưa đăng ký được ký thử 2 file. Tài khoản mới (gói Miễn phí) có thêm 5 file dùng thử một lần — không phải hạn mức hàng tháng. Sau đó cần chọn gói Cá nhân / Doanh nghiệp / Không giới hạn.",
+        a: "Chưa đăng ký được ký thử 2 file. Tạo tài khoản miễn phí thì ký được 5 file mỗi tháng, sang tháng mới tự có lại. Cần nhiều hơn thì nâng cấp Pro: 100.000đ/tháng cho 100 file và lưu file lâu dài.",
       },
       {
         q: "File tải lên được lưu bao lâu?",
-        a: "File tải lên và file đã ký tự xóa sau 2 ngày. Hãy tải về máy trước khi hết hạn.",
+        a: "Gói Miễn phí: file tự xóa sau 2 ngày, nhớ tải về máy. Gói Pro: file được lưu lâu dài (1GB) cho đến khi bạn tự xóa; nếu gói hết hạn, file được giữ thêm 30 ngày để bạn gia hạn hoặc tải về.",
       },
       {
         q: "Làm sao kiểm tra một file đã ký?",
@@ -236,24 +240,27 @@ export const HOME = {
     secondary: "Gọi tư vấn",
   },
   footer: {
-    tagline: "Ký số file PDF bằng USB token ngay trên trình duyệt. Một sản phẩm của Digitech.",
+    tagline: "Ký số PDF online bằng USB Token, chuẩn PAdES, mở bằng Adobe vẫn báo hợp lệ. Một sản phẩm của Digitech.",
     product: [
-      { href: "/#cach-hoat-dong", label: "Cách hoạt động" },
-      { href: "/#tinh-nang", label: "Tính năng" },
-      { href: "/#bang-gia", label: "Bảng giá" },
-      { href: "/#tai-app", label: "Tải app Windows" },
+      { href: "/#upload", label: "Ký số PDF bằng USB Token" },
+      { href: "/sign-pdf", label: "Ký PDF online (miễn phí)" },
+      { href: "/ky-hop-dong-online", label: "Ký hợp đồng online" },
+      { href: "/verify", label: "Xác minh chữ ký" },
+      { href: "/#pricing", label: "Bảng giá" },
+    ],
+    software: [
+      { href: "/signer", label: "Tải phần mềm ký online" },
+      { href: "/offline", label: "Phần mềm ký offline" },
     ],
     support: [
-      { href: "/#tai-app", label: "Hướng dẫn cài đặt" },
-      { href: "/verify", label: "Xác minh file" },
-      { href: "/#faq", label: "Câu hỏi thường gặp" },
-      { href: "mailto:info@pdfsign.vn", label: "Liên hệ" },
+      { href: "/faq", label: "Câu hỏi thường gặp" },
+      { href: "/blog", label: "Blog & hướng dẫn" },
+      { href: "mailto:info@pdfsign.vn", label: "info@pdfsign.vn" },
       { href: "https://zalo.me/0984056777", label: "Zalo 0984.056.777" },
     ],
     legal: [
-      { href: "#", label: "Điều khoản sử dụng" },
-      { href: "#", label: "Chính sách bảo mật" },
-      { href: "#", label: "Chính sách hoàn tiền" },
+      { href: "/terms", label: "Điều khoản sử dụng" },
+      { href: "/privacy", label: "Chính sách bảo mật" },
     ],
   },
 } as const;

@@ -24,6 +24,14 @@ export function showView(name) {
 }
 
 async function boot() {
+  // Version from the app itself, so the footer never goes stale.
+  window.__TAURI__?.app
+    ?.getVersion()
+    .then((v) => {
+      const el = $("app-version");
+      if (el) el.textContent = `v${v}`;
+    })
+    .catch(() => {});
   state.settings = await invoke("get_settings");
   state.templates = await invoke("list_templates");
   document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => showView(t.dataset.view)));

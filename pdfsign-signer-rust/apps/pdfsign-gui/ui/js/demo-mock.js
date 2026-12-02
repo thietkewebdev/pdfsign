@@ -99,18 +99,39 @@
     ],
     page_count: async () => 2,
     read_pdf: async () => DEMO_PDF.slice(),
-    sign_job: async () => {
-      await new Promise((r) => setTimeout(r, 600));
-      return [
-        {
-          ok: true,
-          input: "C:/Docs/hop-dong.pdf",
-          output: "C:/Docs/hop-dong-da-ky.pdf",
-          level: "B-T",
-          signatures: 1,
-          warnings: [],
-        },
-      ];
+    cancel_sign: async () => {
+      cancelled = true;
+    },
+    save_report: async () => {},
+    list_pdfs: async () => Array.from({ length: 96 }, (_, i) => `C:/HoSo/Thang-12/hop-dong-${String(i + 1).padStart(3, "0")}.pdf`),
+    inspect_files: async ({ paths }) =>
+      paths.map((path, i) => ({
+        path,
+        pages: 2 + ((i * 7) % 23),
+        size: 180000 + ((i * 7919) % 900000),
+        signatures: i % 17 === 5 ? 1 : 0,
+        error: null,
+      })),
+    sign_job: async ({ req }) => {
+      cancelled = false;
+      const inputs = req.job.inputs;
+      const out = [];
+      const step = Number(new URLSearchParams(location.search).get("speed")) || 90;
+      for (let i = 0; i < inputs.length; i++) {
+        if (cancelled) {
+          inputs.slice(i).forEach((p) => out.push({ ok: false, input: p, output: null, level: null, signatures: 0, warnings: [], error: "đã dừng theo yêu cầu", millis: 0 }));
+          break;
+        }
+        listeners["sign-progress"]?.({ payload: { done: i, total: inputs.length, current: inputs[i] } });
+        await new Promise((r) => setTimeout(r, step));
+        const bad = window.__demoFail && i % 23 === 7;
+        const r = bad
+          ? { ok: false, input: inputs[i], output: null, level: null, signatures: 0, warnings: [], error: "File PDF bị khóa bằng mật khẩu", millis: step }
+          : { ok: true, input: inputs[i], output: inputs[i].replace(/\.pdf$/i, "-da-ky.pdf"), level: req.job.level, signatures: 1, warnings: [], error: null, millis: step * 9 };
+        out.push(r);
+        listeners["sign-file"]?.({ payload: { index: i, total: inputs.length, result: r } });
+      }
+      return out;
     },
     verify: async () => {
       const q = new URLSearchParams(location.search).get("verify");
@@ -164,9 +185,11 @@
       ];
     },
     test_tsa: async () => "OK",
+    take_pending_deep_link: async () => null,
   };
 
   const listeners = {};
+  let cancelled = false;
   window.__TAURI__ = {
     core: {
       invoke: async (cmd, args = {}) => {
@@ -181,8 +204,9 @@
       },
     },
     dialog: {
+      save: async () => "C:/Docs/bao-cao.csv",
       open: async (opts) => {
-        if (opts?.directory) return "C:/Docs/out";
+        if (opts?.directory) return "C:/HoSo/Thang-12";
         if (opts?.multiple) return ["C:/Docs/hop-dong.pdf", "C:/Docs/phu-luc.pdf"];
         if (String(opts?.filters?.[0]?.name || "").includes("PKCS")) return "/usr/lib/softhsm/libsofthsm2.so";
         if (String(opts?.filters?.[0]?.name || "").includes("Ảnh")) return null;
@@ -197,58 +221,32 @@
   };
 
   window.__pdfsignDemo = {
-    emitProgress: (done, total, current) => {
-      listeners["sign-progress"]?.({ payload: { done, total, current } });
-    },
+    /** Scenes for screenshots: empty | files | box | every | pin | progress | results | partial | verify-valid | verify-invalid | templates | settings */
     setScene: async (scene) => {
       const show = window.__pdfsignShowView;
       const sign = window.__pdfsignSign;
-      if (scene === "empty") {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      if (scene === "empty") return show?.("sign");
+      if (["files", "box", "every", "pin", "progress", "results", "partial"].includes(scene)) {
         show?.("sign");
-        document.getElementById("clear-files")?.click();
-        sign?.setSignStep?.(1);
-        return;
-      }
-      if (
-        scene === "files" ||
-        scene === "box" ||
-        scene === "token" ||
-        scene === "pin" ||
-        scene === "progress" ||
-        scene === "results"
-      ) {
-        show?.("sign");
-        await sign?.addFiles?.(["C:/Docs/hop-dong.pdf"]);
-        await sign?.scanTokens?.().catch(() => {});
-        const v = sign?.getViewer?.();
-        const needBox = scene === "box" || scene === "token" || scene === "pin" || scene === "progress" || scene === "results";
-        if (v && needBox) {
-          const page = v.numPages || v.pageNum || 1;
-          // Place box mid-page so it stays obvious on the preview in every step.
-          v.boxes = [{ id: 1, page, x: 0.52, y: 0.42, w: 0.4, h: 0.12 }];
+        await sign.scanTokens().catch(() => {});
+        await sign.addPaths(["C:/HoSo/Thang-12"]);
+        const v = sign.getViewer();
+        if (scene !== "files") {
+          v.boxes = [{ id: 1, page: v.numPages || 1, x: 0.52, y: 0.42, w: 0.4, h: 0.12 }];
           v.selected = 1;
-          await v.goto(page);
-          // Wait a frame so overlay exists after render, then paint boxes.
-          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          if (scene !== "box") sign.setPageMode("every");
           v.drawBoxes();
           v.onChange?.(v.boxes);
         }
-        if (scene === "files") sign?.setSignStep?.(1);
-        if (scene === "box") sign?.setSignStep?.(2);
-        if (scene === "token") sign?.setSignStep?.(3);
-        if (scene === "pin" || scene === "progress" || scene === "results") sign?.setSignStep?.(4);
-        // Always re-paint after step scroll/token refresh.
-        await new Promise((r) => requestAnimationFrame(r));
-        sign?.redrawBoxes?.();
-        if (scene === "pin") sign?.openPinModal?.();
-        if (scene === "progress") {
-          document.getElementById("progress").hidden = false;
-          document.getElementById("progress").querySelector(".bar").style.width = "45%";
-          document.getElementById("progress").querySelector("span").textContent = "Đang ký 1/2: hop-dong.pdf";
-          document.getElementById("sign-status").textContent = "Đang ký…";
-        }
-        if (scene === "results") {
-          await sign?.doSign?.("1234");
+        if (scene === "pin") sign.openPinModal();
+        if (scene === "progress" || scene === "results" || scene === "partial") {
+          window.__demoFail = scene === "partial";
+          sign.openPinModal();
+          document.getElementById("pin").value = "1234";
+          document.getElementById("pin-confirm").click();
+          if (scene === "progress") await wait(3200);
+          else while (document.getElementById("run-stats").hidden === false) await wait(200);
         }
         return;
       }
@@ -261,14 +259,7 @@
         await verifyPath("C:/Docs/hop-dong-da-ky.pdf");
         return;
       }
-      if (scene === "templates") {
-        show?.("templates");
-        return;
-      }
-      if (scene === "settings") {
-        show?.("settings");
-        return;
-      }
+      if (scene === "templates" || scene === "settings") show?.(scene);
     },
   };
 })();

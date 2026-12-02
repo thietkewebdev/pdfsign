@@ -11,6 +11,8 @@ Docs (Vietnamese): [`docs/ANALYSIS.md`](docs/ANALYSIS.md) (how the WPF + pyHanko
 ## Features (offline mode)
 
 - Batch signing: many PDFs at once with the same boxes/template, output folder + file suffix.
+- Stamp on every page: one signature per file (one token operation), shown at the same position on all pages (`--every-page` in the CLI, "Mọi trang" in the app). Equal pages share one appearance stream.
+- App 0.4: file queue (add files or whole folders, drag and drop), live progress with stop, result summary, retry failed files, CSV report.
 - Several signatures per file: one incremental signature per box (earlier signatures stay valid).
 - Saved signature templates: seal image, handwritten signature image, text lines with placeholders
   (`{name} {cn} {org} {date} {reason} {location} {issuer} {serial}`), layouts (image left/top/background,
@@ -43,7 +45,7 @@ CI (`.github/workflows/pdfsign-signer-rust.yml`, runs only on changes under `pdf
 
 | Artifact | Contents |
 |---|---|
-| `pdfsign-windows-installers` | `PDFSign_0.2.1_x64-setup.exe` (NSIS, per-user, no admin), `PDFSign_0.2.1_x64_en-US.msi` |
+| `pdfsign-windows-installers` | `PDFSign_0.4.6_x64-setup.exe` (NSIS, per-user, no admin; registers `pdfsign://`), `PDFSign_0.4.6_x64_en-US.msi` |
 | `pdfsign-windows-x64` | `pdfsign.exe` (CLI), `PDFSign.exe` (portable GUI) |
 | `pdfsign-linux-x64` | Linux CLI |
 

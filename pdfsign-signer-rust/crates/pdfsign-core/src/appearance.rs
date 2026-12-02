@@ -16,6 +16,12 @@ pub static DEFAULT_FONT: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-
 
 const PADDING: f64 = 6.0;
 const GAP: f64 = 8.0;
+/// Smallest auto-fitted font size (pt).
+const MIN_FONT: f64 = 4.0;
+/// Glyph extent above the baseline incl. Vietnamese stacked marks (em).
+const GLYPH_ASCENT: f64 = 1.1;
+/// Glyph extent below the baseline (em).
+const GLYPH_DESCENT: f64 = 0.3;
 const LINE_HEIGHT: f64 = 1.25;
 const RED: (f64, f64, f64) = (0.937, 0.231, 0.384);
 const GRAY: (f64, f64, f64) = (0.29, 0.34, 0.39);
@@ -36,6 +42,43 @@ pub struct AppearanceOptions {
     pub signature_image: Option<Vec<u8>>,
     /// Alternative TrueType font (must cover Vietnamese). Defaults to bundled Noto Sans.
     pub font: Option<Vec<u8>>,
+}
+
+/// Default `{date}` format, also used when a template's format is invalid.
+pub const DEFAULT_DATE_FORMAT: &str = "%d/%m/%Y %H:%M:%S";
+
+/// `fmt` when it is a valid strftime string, else [`DEFAULT_DATE_FORMAT`]. Templates can come
+/// from the web; chrono panics while formatting an invalid string, so never format unchecked.
+pub fn safe_date_format(fmt: &str) -> &str {
+    use chrono::format::{Item, StrftimeItems};
+    let ok = !fmt.is_empty()
+        && fmt.len() <= 64
+        && StrftimeItems::new(fmt).all(|i| !matches!(i, Item::Error));
+    if ok {
+        fmt
+    } else {
+        DEFAULT_DATE_FORMAT
+    }
+}
+
+impl AppearanceOptions {
+    /// Appearance for initials ("ký nháy") boxes: the handwritten signature (else the seal)
+    /// filling the box with no text, or [`StampTemplate::initials`] text when there is no image.
+    pub fn initials(&self) -> AppearanceOptions {
+        let image = self.signature_image.clone().or_else(|| self.image.clone());
+        let mut template = self.template.initials();
+        if image.is_some() {
+            template.layout = StampLayout::ImageBackground;
+            template.lines = Vec::new();
+            template.show_border = false;
+        }
+        AppearanceOptions {
+            template,
+            image: None,
+            signature_image: image,
+            ..self.clone()
+        }
+    }
 }
 
 /// Allocates object ids for new objects appended in the incremental update.
@@ -214,7 +257,7 @@ impl Default for StampTemplate {
             accent_color: "#ef3b62".into(),
             text_color: "#4b5563".into(),
             font_size: None,
-            date_format: "%d/%m/%Y %H:%M:%S".into(),
+            date_format: DEFAULT_DATE_FORMAT.into(),
             seal_image: None,
             signature_image: None,
         }
@@ -222,6 +265,25 @@ impl Default for StampTemplate {
 }
 
 impl StampTemplate {
+    /// Compact look for initials ("ký nháy") boxes, derived from this template: small boxes
+    /// cannot hold the full text, so show only the handwritten signature (else the seal) or,
+    /// without images, a short "signed" line with the date. Images are passed separately in
+    /// [`AppearanceOptions`]; the background layout simply fills the box with them.
+    pub fn initials(&self) -> StampTemplate {
+        StampTemplate {
+            id: format!("{}-initials", self.id),
+            name: format!("{} (ký nháy)", self.name),
+            lines: vec!["Đã ký số".into(), "{date}".into()],
+            layout: StampLayout::TextOnly,
+            align: TextAlign::Center,
+            show_border: self.show_border,
+            show_check_icon: false,
+            font_size: None,
+            date_format: "%d/%m/%Y".into(),
+            ..self.clone()
+        }
+    }
+
     /// Built-in presets offered to new users.
     pub fn presets() -> Vec<StampTemplate> {
         vec![
@@ -469,7 +531,13 @@ pub fn build_appearance(
         .filter_map(|l| values.render_line(l))
         .map(|l| l.nfc().collect::<String>())
         .collect();
-    let (tx, ty, tw, th) = text_area;
+    // Small inset so text never touches the border line.
+    let (tx, ty, tw, th) = (
+        text_area.0,
+        text_area.1 + 1.5,
+        (text_area.2 - 1.5).max(4.0),
+        (text_area.3 - 3.0).max(4.0),
+    );
     let start = tpl
         .font_size
         .unwrap_or_else(|| {
@@ -479,31 +547,44 @@ pub fn build_appearance(
         })
         .floor()
         .clamp(4.0, 72.0) as i64;
-    let mut size = 4.0;
+    // Height of a block of `n` lines at size `fs`: line gaps plus the real glyph extent of the
+    // first and last line (Vietnamese capitals with stacked marks rise ~1.1 em, descenders
+    // drop ~0.3 em), so marks never cross the border.
+    let block_height = |n: usize, fs: f64| {
+        if n == 0 {
+            0.0
+        } else {
+            (n - 1) as f64 * fs * LINE_HEIGHT + fs * (GLYPH_ASCENT + GLYPH_DESCENT)
+        }
+    };
+    let mut size = MIN_FONT;
     let mut wrapped: Vec<(usize, String)> = Vec::new();
-    for fs in (4..=start.max(4)).rev() {
-        let fs = fs as f64;
+    // Half-point steps from the starting size down to the minimum.
+    let steps = ((start.max(4) as f64 - MIN_FONT) * 2.0).round() as i64;
+    for k in (0..=steps).rev() {
+        let fs = MIN_FONT + k as f64 / 2.0;
         wrapped = lines
             .iter()
             .enumerate()
             .flat_map(|(i, l)| font.wrap(l, tw, fs).into_iter().map(move |w| (i, w)))
             .collect();
         size = fs;
-        if wrapped.len() as f64 * fs * LINE_HEIGHT <= th {
+        if block_height(wrapped.len(), fs) <= th {
             break;
         }
     }
     let leading = size * LINE_HEIGHT;
     // Keep only as many lines as fit in the text area (avoids overlapping / clipping).
-    let max_lines = ((th / leading).floor() as usize).max(1);
-    if wrapped.len() > max_lines {
-        wrapped.truncate(max_lines);
+    let mut keep = wrapped.len();
+    while keep > 1 && block_height(keep, size) > th {
+        keep -= 1;
     }
-    let block_h = wrapped.len() as f64 * leading;
-    // PDF y grows upward: first baseline near the top of text_area, centered as a block.
+    wrapped.truncate(keep);
+    let block_h = block_height(wrapped.len(), size);
+    // PDF y grows upward: center the block, first baseline one glyph ascent below its top.
     let top_pad = ((th - block_h) / 2.0).max(0.0);
-    let mut y = ty + th - top_pad - size * 0.8;
-    let min_y = ty + size * 0.15;
+    let mut y = ty + th - top_pad - size * GLYPH_ASCENT;
+    let min_y = ty + size * GLYPH_DESCENT - 0.01;
     for (i, text) in wrapped {
         if y < min_y {
             break;
@@ -840,6 +921,20 @@ fn to_unicode_cmap(map: &BTreeMap<u16, char>) -> Vec<u8> {
     }
     s.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
     s.into_bytes()
+}
+
+#[cfg(test)]
+mod date_format_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_formats_fall_back() {
+        assert_eq!(safe_date_format("%d/%m/%Y"), "%d/%m/%Y");
+        assert_eq!(safe_date_format("%Q bad"), DEFAULT_DATE_FORMAT);
+        assert_eq!(safe_date_format(""), DEFAULT_DATE_FORMAT);
+        // The fallback itself must format without panicking.
+        let _ = chrono::Utc::now().format(safe_date_format("%")).to_string();
+    }
 }
 
 #[cfg(test)]

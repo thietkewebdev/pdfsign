@@ -24,6 +24,8 @@ export class Viewer {
     this.pageSize = { w: 595, h: 842 };
     this.zoom = 1;
     this.fitWidth = true;
+    /** Show the first box on every page (one signature, a stamp on each page). */
+    this.everyPage = false;
   }
 
   async load(bytes) {
@@ -65,19 +67,30 @@ export class Viewer {
     if (!rail || !this.doc) return;
     rail.hidden = false;
     rail.innerHTML = "";
-    const n = this.doc.numPages;
+    const doc = this.doc;
+    const n = doc.numPages;
+    // Thumbnails are drawn only when they scroll into view, so a 300-page file opens at once.
+    this._thumbIo?.disconnect();
+    const io = (this._thumbIo = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          io.unobserve(e.target);
+          this.paintThumb(doc, e.target);
+        }
+      },
+      { root: rail, rootMargin: "300px 0px" },
+    ));
+    const first = await doc.getPage(1);
+    const fb = first.getViewport({ scale: 1 });
     for (let i = 1; i <= n; i++) {
-      const page = await this.doc.getPage(i);
-      const base = page.getViewport({ scale: 1 });
-      const scale = 72 / base.width;
-      const vp = page.getViewport({ scale });
       const btn = document.createElement("button");
       btn.type = "button";
       btn.dataset.page = String(i);
       if (i === this.pageNum) btn.className = "active";
       const canvas = document.createElement("canvas");
-      canvas.width = vp.width * devicePixelRatio;
-      canvas.height = vp.height * devicePixelRatio;
+      canvas.width = 72;
+      canvas.height = Math.round((72 * fb.height) / fb.width);
       canvas.style.width = "100%";
       const label = document.createElement("span");
       label.className = "pg";
@@ -85,18 +98,33 @@ export class Viewer {
       btn.append(canvas, label);
       btn.onclick = () => this.goto(i);
       rail.append(btn);
-      page.render({
-        canvasContext: canvas.getContext("2d"),
-        viewport: vp,
-        transform: [devicePixelRatio, 0, 0, devicePixelRatio, 0, 0],
-      });
+      io.observe(btn);
     }
+    rail.querySelector("button.active")?.scrollIntoView({ block: "center" });
+  }
+
+  async paintThumb(doc, btn) {
+    if (doc !== this.doc) return;
+    const page = await doc.getPage(Number(btn.dataset.page));
+    if (doc !== this.doc) return;
+    const base = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: 72 / base.width });
+    const canvas = btn.querySelector("canvas");
+    canvas.width = vp.width * devicePixelRatio;
+    canvas.height = vp.height * devicePixelRatio;
+    page.render({
+      canvasContext: canvas.getContext("2d"),
+      viewport: vp,
+      transform: [devicePixelRatio, 0, 0, devicePixelRatio, 0, 0],
+    });
   }
 
   markThumb() {
     if (!this.thumbRail) return;
     this.thumbRail.querySelectorAll("button").forEach((b) => {
-      b.classList.toggle("active", Number(b.dataset.page) === this.pageNum);
+      const on = Number(b.dataset.page) === this.pageNum;
+      if (on && !b.classList.contains("active")) b.scrollIntoView({ block: "nearest" });
+      b.classList.toggle("active", on);
     });
   }
 
@@ -178,6 +206,7 @@ export class Viewer {
           const top = Math.min(Math.max(p.y - box.h / 2, 0), 1 - box.h);
           box.y = 1 - top - box.h;
         }
+        box.fresh = true;
         this.changed();
       };
     };
@@ -202,9 +231,11 @@ export class Viewer {
     if (!this.overlay) return;
     this.overlay.querySelectorAll(".sig-box").forEach((n) => n.remove());
     this.boxes.forEach((b, i) => {
-      if (b.page !== this.pageNum) return;
+      const mirrored = this.everyPage && i === 0;
+      if (b.page !== this.pageNum && !mirrored) return;
       const el = document.createElement("div");
-      el.className = "sig-box" + (b.id === this.selected ? " selected" : "");
+      el.className = "sig-box" + (b.id === this.selected ? " selected" : "") + (mirrored ? " every" : "") + (b.fresh ? " pop" : "");
+      b.fresh = false;
       el.style.left = `${b.x * 100}%`;
       el.style.top = `${(1 - b.y - b.h) * 100}%`;
       el.style.width = `${b.w * 100}%`;

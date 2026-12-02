@@ -40,16 +40,27 @@ impl LocalStorage {
                 .await
                 .map_err(|e| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         }
-        fs::write(&path, bytes)
-            .await
-            .map_err(|e| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        // Write beside the target, then rename: a crash never leaves a half-written file.
+        let tmp = path.with_extension(format!("tmp-{}", crate::crypto::generate_id("")));
+        let res = async {
+            fs::write(&tmp, bytes).await?;
+            fs::rename(&tmp, &path).await
+        }
+        .await;
+        if let Err(e) = res {
+            let _ = fs::remove_file(&tmp).await;
+            return Err(AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                e.to_string(),
+            ));
+        }
         Ok(())
     }
 
     pub async fn read(&self, key: &str) -> AppResult<Vec<u8>> {
         fs::read(self.abs(key))
             .await
-            .map_err(|_| AppError::not_found("File not found"))
+            .map_err(|_| AppError::not_found("Không tìm thấy file"))
     }
 
     pub fn exists_sync(&self, key: &str) -> bool {

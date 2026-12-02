@@ -96,6 +96,53 @@ pub async fn user_from_jar(state: &AppState, jar: &CookieJar) -> AppResult<Optio
 
 pub struct AuthUser(pub UserRow);
 
+pub const API_KEY_PREFIX: &str = "pds_";
+
+/// What an API key may call: documents and signed documents, nothing about the account.
+fn api_key_path_ok(path: &str) -> bool {
+    let p = path.trim_start_matches("/api/v1");
+    [
+        "/documents",
+        "/envelopes",
+        "/envelope-contacts",
+        "/envelope-drafts",
+        "/auth/me",
+    ]
+    .iter()
+    .any(|a| p == *a || p.starts_with(&format!("{a}/")))
+}
+
+async fn user_from_api_key(state: &AppState, key: &str, path: &str) -> AppResult<UserRow> {
+    let bad = || AppError::unauthorized("API key không đúng hoặc đã bị thu hồi");
+    let row = sqlx::query_as::<_, UserRow>(
+        r#"SELECT u.id, u.email, u.name, u.role, u.plan
+           FROM api_keys k JOIN users u ON u.id = k.user_id
+           WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND u.is_disabled = FALSE"#,
+    )
+    .bind(crate::crypto::sha256_hex(key))
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(bad)?;
+    if row.plan == crate::plans::PLAN_FREE {
+        return Err(AppError::coded(
+            StatusCode::PAYMENT_REQUIRED,
+            "PRO_ONLY",
+            "API dành cho gói Pro",
+        ));
+    }
+    if !api_key_path_ok(path) {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            "API key không dùng được cho địa chỉ này",
+        ));
+    }
+    let _ = sqlx::query("UPDATE api_keys SET last_used_at = NOW() WHERE key_hash = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 minute')")
+        .bind(crate::crypto::sha256_hex(key))
+        .execute(&state.db)
+        .await;
+    Ok(row)
+}
+
 impl FromRequestParts<AppState> for AuthUser {
     type Rejection = AppError;
 
@@ -103,12 +150,25 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        // API key (Pro): `Authorization: Bearer pds_…`, only for the document endpoints.
+        let bearer = parts
+            .headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .filter(|v| v.starts_with(API_KEY_PREFIX))
+            .map(str::to_string);
+        if let Some(key) = bearer {
+            return user_from_api_key(state, &key, parts.uri.path())
+                .await
+                .map(AuthUser);
+        }
         let jar = CookieJar::from_request_parts(parts, state)
             .await
-            .map_err(|_| AppError::unauthorized("Unauthorized"))?;
+            .map_err(|_| AppError::unauthorized("Chưa đăng nhập hoặc phiên đã hết"))?;
         match user_from_jar(state, &jar).await? {
             Some(u) => Ok(AuthUser(u)),
-            None => Err(AppError::unauthorized("Unauthorized")),
+            None => Err(AppError::unauthorized("Chưa đăng nhập hoặc phiên đã hết")),
         }
     }
 }

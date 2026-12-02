@@ -2,9 +2,9 @@ use crate::auth::{user_from_jar, AuthUser, OptionalUser};
 use crate::crypto::{generate_id, generate_public_id};
 use crate::error::{AppError, AppResult};
 use crate::guest::{assert_under_limit, ensure_guest, guest_from_jar, GUEST_FREE_LIMIT};
-use crate::plans::{assert_can_sign, expires_from_now, retention_label};
+use crate::plans::{assert_can_sign, retention_label};
 use crate::state::AppState;
-use axum::extract::{Multipart, Path, State};
+use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
@@ -35,12 +35,14 @@ struct DocListRow {
     version: Option<i32>,
 }
 
-fn expiry_fields(
-    state: &AppState,
-    expires_at: Option<chrono::DateTime<Utc>>,
-) -> Value {
+fn expiry_fields(state: &AppState, expires_at: Option<chrono::DateTime<Utc>>) -> Value {
     let hours = state.cfg.file_retention_hours;
-    let label = retention_label(hours);
+    // No expiry = kept by a paid plan.
+    let label = if expires_at.is_none() {
+        "Lưu lâu dài".to_string()
+    } else {
+        retention_label(hours)
+    };
     let remaining_secs = expires_at.map(|e| (e - Utc::now()).num_seconds().max(0));
     json!({
         "expiresAt": expires_at.map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
@@ -50,18 +52,60 @@ fn expiry_fields(
     })
 }
 
-pub async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
-    let rows = sqlx::query_as::<_, DocListRow>(
+#[derive(serde::Deserialize, Default)]
+pub struct DocListQuery {
+    pub q: Option<String>,
+    /// "today" | "week"
+    pub since: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+const DOC_FILTER: &str = r#"d.user_id = $1 AND d.status = 'ACTIVE' AND d.purged_at IS NULL
+             AND ($2::TEXT IS NULL OR d.title ILIKE $2 OR d.public_id ILIKE $2)
+             AND ($3::INT IS NULL OR d.created_at >= NOW() - make_interval(days => $3::INT))"#;
+
+pub async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<DocListQuery>,
+) -> AppResult<Json<Value>> {
+    let like =
+        q.q.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("%{}%", s.replace(['\\', '%', '_'], "")));
+    let days: Option<i32> = match q.since.as_deref() {
+        Some("today") => Some(1),
+        Some("week") => Some(7),
+        _ => None,
+    };
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let offset = q.offset.unwrap_or(0).max(0);
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM documents d WHERE {DOC_FILTER}"
+    ))
+    .bind(&user.0.id)
+    .bind(&like)
+    .bind(days)
+    .fetch_one(&state.db)
+    .await?;
+    let rows = sqlx::query_as::<_, DocListRow>(&format!(
         r#"SELECT d.id, d.public_id, d.title, d.status, d.created_at, d.expires_at,
                   (SELECT MAX(v.version) FROM document_versions v WHERE v.document_id = d.id) AS version
            FROM documents d
-           WHERE d.user_id = $1 AND d.status = 'ACTIVE' AND d.purged_at IS NULL
+           WHERE {DOC_FILTER}
            ORDER BY d.created_at DESC
-           LIMIT 100"#,
-    )
+           LIMIT $4 OFFSET $5"#
+    ))
     .bind(&user.0.id)
+    .bind(&like)
+    .bind(days)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(&state.db)
     .await?;
+    let shown = rows.len() as i64;
 
     let docs: Vec<Value> = rows
         .into_iter()
@@ -84,10 +128,18 @@ pub async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Js
             v
         })
         .collect();
+    let keeps = sqlx::query_scalar::<_, String>("SELECT plan FROM users WHERE id = $1")
+        .bind(&user.0.id)
+        .fetch_optional(&state.db)
+        .await?
+        .is_some_and(|p| p != crate::plans::PLAN_FREE);
     Ok(Json(json!({
         "documents": docs,
+        "total": total,
+        "hasMore": offset + shown < total,
         "retentionHours": state.cfg.file_retention_hours,
-        "retentionLabel": retention_label(state.cfg.file_retention_hours),
+        "retentionLabel": if keeps { "Gói Pro: file được lưu lâu dài".to_string() } else { retention_label(state.cfg.file_retention_hours) },
+        "keepsFiles": keeps,
     })))
 }
 
@@ -129,7 +181,7 @@ pub async fn upload(
                     .to_lowercase()
                     .ends_with(".pdf")
             {
-                return Err(AppError::bad("File must be a PDF"));
+                return Err(AppError::bad("File không phải PDF"));
             }
             if data.len() > 50 * 1024 * 1024 {
                 return Err(AppError::new(
@@ -141,7 +193,10 @@ pub async fn upload(
         }
     }
 
-    let bytes = file_bytes.ok_or_else(|| AppError::bad("Missing or invalid file"))?;
+    let bytes = file_bytes.ok_or_else(|| AppError::bad("Thiếu file hoặc file không hợp lệ"))?;
+    if bytes.len() < 5 || &bytes[..5] != b"%PDF-" {
+        return Err(AppError::bad("File không phải PDF"));
+    }
     let public_id = generate_public_id();
     let doc_id = generate_id("doc_");
     let ver_id = generate_id("ver_");
@@ -158,6 +213,7 @@ pub async fn upload(
     if let Some(ref uid) = owner {
         // Registered accounts need remaining trial/plan quota to upload for signing.
         assert_can_sign(&state, uid).await?;
+        crate::plans::assert_storage(&state, uid, bytes.len() as i64).await?;
     } else {
         let (j, guest) = ensure_guest(&state, jar, &headers).await?;
         jar = j;
@@ -167,7 +223,8 @@ pub async fn upload(
     }
 
     state.storage.upload(&storage_key, &bytes).await?;
-    let expires_at = expires_from_now(&state.cfg);
+    // Paid accounts keep their files; Free and guests get the retention window.
+    let expires_at = crate::plans::doc_expiry(&state, owner.as_deref()).await?;
 
     sqlx::query(
         r#"INSERT INTO documents (id, public_id, title, status, user_id, guest_id, expires_at)
@@ -193,7 +250,11 @@ pub async fn upload(
     .execute(&state.db)
     .await?;
 
-    let public_url = format!("{}/d/{}", state.cfg.public_url.trim_end_matches('/'), public_id);
+    let public_url = format!(
+        "{}/d/{}",
+        state.cfg.public_url.trim_end_matches('/'),
+        public_id
+    );
     let mut body = json!({
         "documentId": doc_id,
         "publicId": public_id,
@@ -205,7 +266,7 @@ pub async fn upload(
         "guestLimit": GUEST_FREE_LIMIT,
     });
     if let Value::Object(ref mut map) = body {
-        if let Value::Object(extra) = expiry_fields(&state, Some(expires_at)) {
+        if let Value::Object(extra) = expiry_fields(&state, expires_at) {
             map.extend(extra);
         }
     }
@@ -224,16 +285,36 @@ struct DocDetail {
 
 pub async fn get_one(
     State(state): State<AppState>,
+    jar: CookieJar,
     Path(public_id): Path<String>,
 ) -> AppResult<Json<Value>> {
-    let doc = sqlx::query_as::<_, DocDetail>(
-        r#"SELECT id, public_id, title, status, created_at, expires_at FROM documents
-           WHERE public_id = $1 OR id = $1"#,
+    let row: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        r#"SELECT id, user_id, guest_id FROM documents WHERE public_id = $1 OR id = $1"#,
     )
     .bind(&public_id)
     .fetch_optional(&state.db)
+    .await?;
+    let (doc_id, owner_id, guest_id) =
+        row.ok_or_else(|| AppError::not_found("Không tìm thấy tài liệu"))?;
+
+    let mut allowed = false;
+    if let Some(u) = user_from_jar(&state, &jar).await? {
+        allowed = owner_id.as_deref() == Some(u.id.as_str());
+    } else if let Some(g) = guest_from_jar(&state, &jar).await? {
+        allowed = guest_id.as_deref() == Some(g.id.as_str());
+    }
+    if !allowed {
+        return Err(AppError::not_found("Không tìm thấy tài liệu"));
+    }
+
+    let doc = sqlx::query_as::<_, DocDetail>(
+        r#"SELECT id, public_id, title, status, created_at, expires_at FROM documents
+           WHERE id = $1"#,
+    )
+    .bind(&doc_id)
+    .fetch_optional(&state.db)
     .await?
-    .ok_or_else(|| AppError::not_found("Document not found"))?;
+    .ok_or_else(|| AppError::not_found("Không tìm thấy tài liệu"))?;
 
     if doc.status == "EXPIRED" || doc.status == "PURGED" {
         return Err(AppError::coded(
@@ -251,9 +332,7 @@ pub async fn get_one(
     .fetch_optional(&state.db)
     .await?;
 
-    let (version, size) = version
-        .map(|(v, _, s)| (v, s))
-        .unwrap_or((1, 0));
+    let (version, size) = version.map(|(v, _, s)| (v, s)).unwrap_or((1, 0));
 
     let file_url = format!(
         "{}/api/v1/documents/{}/file",
@@ -292,7 +371,7 @@ pub async fn file(
     .fetch_optional(&state.db)
     .await?;
     let (doc_id, status, owner_id, guest_id) =
-        doc.ok_or_else(|| AppError::not_found("Document not found"))?;
+        doc.ok_or_else(|| AppError::not_found("Không tìm thấy tài liệu"))?;
     if status == "EXPIRED" || status == "PURGED" {
         return Err(AppError::coded(
             StatusCode::GONE,
@@ -306,7 +385,7 @@ pub async fn file(
         if owner_id.as_deref() == Some(u.id.as_str()) {
             allowed = true;
         } else {
-            return Err(AppError::not_found("Document not found"));
+            return Err(AppError::not_found("Không tìm thấy tài liệu"));
         }
     } else if let Some(g) = guest_from_jar(&state, &jar).await? {
         if guest_id.as_deref() == Some(g.id.as_str()) {
@@ -329,7 +408,7 @@ pub async fn file(
     .fetch_optional(&state.db)
     .await?;
     let key = key
-        .ok_or_else(|| AppError::not_found("No version"))?
+        .ok_or_else(|| AppError::not_found("Tài liệu chưa có phiên bản"))?
         .0;
     let bytes = state.storage.read(&key).await?;
     Ok((
@@ -339,4 +418,22 @@ pub async fn file(
         ],
         bytes,
     ))
+}
+
+/// The owner deletes one of their documents (frees storage on paid plans).
+pub async fn delete_own(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(public_id): Path<String>,
+) -> AppResult<Json<Value>> {
+    let id: String = sqlx::query_scalar(
+        "SELECT id FROM documents WHERE (public_id = $1 OR id = $1) AND user_id = $2 AND purged_at IS NULL",
+    )
+    .bind(&public_id)
+    .bind(&user.0.id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("Không tìm thấy tài liệu"))?;
+    crate::retention::purge_document(&state, &id, "PURGED").await?;
+    Ok(Json(json!({ "ok": true })))
 }

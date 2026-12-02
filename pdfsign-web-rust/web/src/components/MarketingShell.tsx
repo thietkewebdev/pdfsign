@@ -1,131 +1,124 @@
 import { Link } from "react-router-dom";
 import { BrandLockup } from "./Brand";
 import type { User } from "../api";
-import { HOME, HOME_FACTS, WINDOWS_INSTALLER_URL } from "../homeContent";
+import { HOME, HOME_FACTS } from "../homeContent";
 
-function FooterLink({ href, label }: { href: string; label: string }) {
-  if (href === "/#tai-app") {
+/** Internal paths use the router; hash, mail, tel and external links stay plain anchors. */
+function SmartLink({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) {
+  if (/^(https?:|mailto:|tel:)/.test(href)) {
     return (
-      <a href={WINDOWS_INSTALLER_URL} target="_blank" rel="noreferrer">
-        {label}
+      <a className={className} href={href} {...(href.startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}>
+        {children}
       </a>
     );
   }
-  if (href.startsWith("http") || href.startsWith("mailto") || href.startsWith("tel") || href.startsWith("/#") || href.startsWith("#")) {
+  if (href.includes("#")) {
     return (
-      <a href={href} {...(href.startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}>
-        {label}
+      <a className={className} href={href}>
+        {children}
       </a>
     );
   }
-  return <Link to={href}>{label}</Link>;
+  return (
+    <Link className={className} to={href}>
+      {children}
+    </Link>
+  );
 }
 
-export default function MarketingShell({
-  children,
-  user,
-}: {
-  children: React.ReactNode;
-  user: User | null;
-}) {
-  const companyBits = [
-    HOME.company.name,
-    `MST: ${HOME.company.taxId}`,
-    HOME_FACTS.address ? `Địa chỉ: ${HOME_FACTS.address}` : null,
-    HOME_FACTS.hotline ? `Hotline/Zalo: ${HOME_FACTS.hotline}` : null,
-    HOME.company.email,
-  ].filter(Boolean);
+export default function MarketingShell({ children, user }: { children: React.ReactNode; user: User | null }) {
+  const cols = [
+    { title: "Sản phẩm", links: HOME.footer.product },
+    { title: "Phần mềm", links: HOME.footer.software },
+    { title: "Hỗ trợ", links: HOME.footer.support },
+    { title: "Pháp lý", links: HOME.footer.legal },
+  ];
+  const actions = user ? (
+    <>
+      <Link className="btn btn-ghost btn-sm" to="/documents">
+        Tài liệu
+      </Link>
+      <Link className="btn btn-primary btn-sm" to="/dashboard">
+        Bảng điều khiển
+      </Link>
+    </>
+  ) : (
+    <>
+      <Link className="btn btn-ghost btn-sm" to="/login">
+        Đăng nhập
+      </Link>
+      <a className="btn btn-primary btn-sm" href="/#upload">
+        Dùng thử miễn phí
+      </a>
+    </>
+  );
 
   return (
     <div className="mkt home-theme">
       <header className="mkt-header">
         <div className="mkt-header-inner">
-          <Link to="/" style={{ textDecoration: "none" }}>
+          <Link to="/" className="mkt-brand" aria-label="PDFSign, về trang chủ">
             <BrandLockup />
           </Link>
-          <nav className="mkt-nav">
+          <nav className="mkt-nav" aria-label="Chính">
             {HOME.nav.map((l) => (
-              <a key={l.href} href={l.href}>
+              <SmartLink key={l.href} href={l.href}>
                 {l.label}
-              </a>
+              </SmartLink>
             ))}
           </nav>
-          <div className="mkt-actions">
-            {user ? (
-              <>
-                <Link className="btn btn-ghost btn-sm" to="/dashboard">
-                  Bảng điều khiển
-                </Link>
-                <Link className="btn btn-primary btn-sm" to="/documents">
-                  Tài liệu
-                </Link>
-              </>
-            ) : (
-              <>
-                <Link className="btn btn-ghost btn-sm" to="/login">
-                  Đăng nhập
-                </Link>
-                <Link className="btn btn-primary btn-sm" to="/register">
-                  Dùng thử miễn phí
-                </Link>
-              </>
-            )}
-          </div>
+          <div className="mkt-actions">{actions}</div>
+          <details className="mkt-burger">
+            <summary aria-label="Mở menu">
+              <span />
+              <span />
+              <span />
+            </summary>
+            <div className="mkt-sheet">
+              {HOME.nav.map((l) => (
+                <SmartLink key={l.href} href={l.href}>
+                  {l.label}
+                </SmartLink>
+              ))}
+              <div className="mkt-sheet-actions">{actions}</div>
+            </div>
+          </details>
         </div>
       </header>
-      <div className="mkt-main">{children}</div>
+      <main className="mkt-main">{children}</main>
       <footer className="mkt-footer">
-        <div className="mkt-footer-inner" style={{ gridTemplateColumns: "1.5fr 1fr 1fr 1fr" }}>
-          <div>
+        <div className="home-wrap mkt-footer-grid">
+          <div className="mkt-footer-brand">
             <BrandLockup dark />
-            <p className="muted" style={{ marginTop: 12, color: "#94a3b8" }}>
-              {HOME.footer.tagline}
-            </p>
+            <p>{HOME.footer.tagline}</p>
             {HOME_FACTS.hotlineTel && (
-              <p style={{ marginTop: 10, fontSize: 13 }}>
-                <a href={`tel:${HOME_FACTS.hotlineTel}`} style={{ color: "#fda4af" }}>
-                  Hotline {HOME_FACTS.hotline}
-                </a>
+              <p className="mkt-footer-contact">
+                <a href={`tel:${HOME_FACTS.hotlineTel}`}>Hotline {HOME_FACTS.hotline}</a>
                 {HOME_FACTS.zaloUrl && (
-                  <>
-                    {" · "}
-                    <a href={HOME_FACTS.zaloUrl} target="_blank" rel="noreferrer" style={{ color: "#fda4af" }}>
-                      Zalo
-                    </a>
-                  </>
+                  <a href={HOME_FACTS.zaloUrl} target="_blank" rel="noreferrer">
+                    Zalo
+                  </a>
                 )}
               </p>
             )}
           </div>
-          <div>
-            <strong>Sản phẩm</strong>
-            {HOME.footer.product.map((l) => (
-              <FooterLink key={l.label} href={l.href} label={l.label} />
-            ))}
-          </div>
-          <div>
-            <strong>Hỗ trợ</strong>
-            {HOME.footer.support.map((l) => (
-              <FooterLink key={l.label} href={l.href} label={l.label} />
-            ))}
-          </div>
-          <div>
-            <strong>Pháp lý</strong>
-            {HOME.footer.legal.map((l) => (
-              <FooterLink key={l.label} href={l.href} label={l.label} />
-            ))}
-          </div>
+          {cols.map((c) => (
+            <div key={c.title} className="mkt-footer-col">
+              <strong>{c.title}</strong>
+              {c.links.map((l) => (
+                <SmartLink key={l.label} href={l.href}>
+                  {l.label}
+                </SmartLink>
+              ))}
+            </div>
+          ))}
         </div>
         <div className="home-wrap foot-legal">
-          <div>
-            {companyBits.map((bit, i) => (
-              <span key={bit}>
-                {i > 0 ? " · " : ""}
-                {bit}
-              </span>
-            ))}
-          </div>
-          <div>© 2026 PDFSign</div>
+          <p>
+            {HOME.company.name}. MST {HOME.company.taxId}.
+            {HOME_FACTS.address && <> Địa chỉ: {HOME_FACTS.address}.</>}
+          </p>
+          <p>© 2026 PDFSign. pdfsign.vn</p>
         </div>
       </footer>
     </div>
