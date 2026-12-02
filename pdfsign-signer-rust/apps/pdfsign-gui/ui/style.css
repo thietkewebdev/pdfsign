@@ -1225,3 +1225,29 @@ details.adv[open] > summary h2::after { transform: rotate(90deg); }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .toast { top: auto; bottom: 24px; }
 @keyframes toastIn { from { opacity: 0; transform: translate(-50%, 10px); } }
+
+/* Smaller windows (laptops at 125–150% scaling). These come last so they win over the
+   workspace widths above. */
+@media (max-width: 1180px) {
+  #view-sign { grid-template-columns: 268px minmax(0, 1fr) 300px; }
+}
+@media (max-width: 1100px) {
+  .token-card { justify-content: center; padding: 10px 0; }
+  .token-text, .nav-foot { display: none; }
+}
+@media (max-width: 1000px) {
+  #view-sign { grid-template-columns: 236px minmax(0, 1fr) 280px; }
+  .queue-head { flex-wrap: wrap; row-gap: 8px; }
+  .inspector-scroll { padding: 2px 12px 10px; }
+  .sign-bar { padding: 10px 12px 12px; }
+}
+@media (max-height: 640px) {
+  .card-sec { gap: 8px; padding: 10px 0; }
+  .ready { display: none; }
+  .sign-bar { gap: 6px; }
+  .topbar { min-height: 44px; }
+}
+/* Grid items default to min-height:auto, so the settings and verify pages grew past the
+   window instead of scrolling: let the page itself scroll. */
+#view-verify, #view-settings { grid-template-rows: minmax(0, 1fr); }
+#view-verify > .verify, #view-settings > .settings { min-height: 0; overflow-y: auto; }

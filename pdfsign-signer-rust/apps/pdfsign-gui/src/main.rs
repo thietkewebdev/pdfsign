@@ -140,9 +140,37 @@ fn open_main(app: &tauri::AppHandle) {
         return;
     };
     match tauri::WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build()) {
-        Ok(win) => focus(&win),
+        Ok(win) => {
+            fit_to_screen(&win);
+            focus(&win);
+        }
         Err(e) => support_log(&format!("open main window: {e}")),
     }
+}
+
+/// The configured 1320×880 window is taller than many laptop screens at 125–150% scaling
+/// (1366×768 → about 614 px of room), which pushed the Ký button off screen. Shrink the
+/// window to fit the screen, and maximize it on small screens.
+fn fit_to_screen(win: &tauri::WebviewWindow) {
+    let monitor = match win.current_monitor() {
+        Ok(Some(m)) => m,
+        _ => match win.primary_monitor() {
+            Ok(Some(m)) => m,
+            _ => return,
+        },
+    };
+    let scale = monitor.scale_factor();
+    let screen_w = monitor.size().width as f64 / scale;
+    // Leave room for the taskbar and the window title bar.
+    let screen_h = monitor.size().height as f64 / scale - 56.0;
+    if screen_w < 1180.0 || screen_h < 720.0 {
+        let _ = win.maximize();
+        return;
+    }
+    let w = 1320f64.min(screen_w * 0.94);
+    let h = 880f64.min(screen_h * 0.94);
+    let _ = win.set_size(tauri::LogicalSize::new(w, h));
+    let _ = win.center();
 }
 
 /// Compact PIN-only window used for web signing (pdfsign:// deep links).
