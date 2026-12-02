@@ -38,6 +38,9 @@ pub const DLL_PATTERNS: &[&str] = &[
     "fastca",
     "fast-ca",
     "fca_v",
+    // Vina-CA (VINA): PKCS#11 is System32\Vina-CAv3.dll (older: Vina-CAv2.dll, Vina-CA.dll).
+    "vina-ca",
+    "vinaca",
     // Feitian / Watchdata / G+D / OpenSC / Thales / Atos / A.E.T. / Gemalto / CA2 / SAVIS /
     // SoftDreams / WinCA / NewCA / K-Sign middleware names.
     "ngp11",
@@ -90,6 +93,9 @@ pub const VENDOR_DIR_MARKERS: &[&str] = &[
     "fastca",
     "fast-ca",
     "fast ca",
+    "vina-ca",
+    "vinaca",
+    "vina ca",
     "feitian",
     "watchdata",
     "gemalto",
@@ -135,6 +141,11 @@ pub const KNOWN_WINDOWS: &[KnownModule] = &[
         vendor: "FastCA",
         path: r"C:\Windows\System32\fca_v1.dll",
         verified: true,
+    },
+    KnownModule {
+        vendor: "Vina-CA",
+        path: r"C:\Windows\System32\Vina-CAv3.dll",
+        verified: false,
     },
     KnownModule {
         vendor: "SafeNet/Thales eToken",
@@ -371,6 +382,9 @@ pub fn vendor_for(path: &Path) -> Option<String> {
         ("fastca", "FastCA"),
         ("fast-ca", "FastCA"),
         ("fast ca", "FastCA"),
+        ("vina-ca", "Vina-CA"),
+        ("vinaca", "Vina-CA"),
+        ("vina ca", "Vina-CA"),
         ("efy", "EFY-CA"),
         ("trustca", "TrustCA (SAVIS)"),
         ("savis", "TrustCA (SAVIS)"),
@@ -529,6 +543,12 @@ mod tests {
         assert!(is_vendor_dir("FastCA Token Manager"));
         assert!(matches_heuristic("FastCA_P11.dll"));
         assert!(matches_heuristic("fca_v1.dll"));
+        assert!(matches_heuristic("Vina-CAv3.dll"));
+        assert!(is_vendor_dir("Vina-CA Token Manager"));
+        assert_eq!(
+            vendor_for(Path::new(r"C:\Windows\System32\Vina-CAv3.dll")).as_deref(),
+            Some("Vina-CA")
+        );
         assert_eq!(
             vendor_for(Path::new(r"C:\Windows\System32\fca_v1.dll")).as_deref(),
             Some("FastCA")

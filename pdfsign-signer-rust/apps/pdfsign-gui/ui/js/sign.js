@@ -849,6 +849,9 @@ export function initSign() {
     const p = await dialog.open({ multiple: false, filters: [{ name: "PKCS#11", extensions: ["dll", "so", "dylib"] }] });
     if (!p) return;
     state.extraModule = p;
+    // Remember it, so the compact window opened from the web finds this token too.
+    state.settings = { ...state.settings, lastModule: p };
+    await invoke("save_settings", { settings: state.settings }).catch(() => {});
     await scanTokens();
   };
   $("token-select").onchange = loadCerts;
