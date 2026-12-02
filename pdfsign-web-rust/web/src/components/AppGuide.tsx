@@ -72,6 +72,7 @@ export default function AppGuide({
                 {downloaded ? "Đang tải…" : "Tải PDFSign"}
               </a>
             </div>
+            <ChromeTip />
             <SmartScreenTip />
           </>
         ) : (
@@ -92,6 +93,7 @@ export default function AppGuide({
                   <span>
                     File PDFSign-setup.exe, khoảng 8 MB, bản {WINDOWS_APP_VERSION}.
                   </span>
+                  <ChromeTip />
                 </div>
                 <a className={`btn ${downloaded ? "btn-ghost" : "btn-primary"}`} href={WINDOWS_INSTALLER_URL} onClick={() => setDownloaded(true)}>
                   {downloaded ? "Tải lại" : "Tải PDFSign"}
@@ -124,6 +126,15 @@ export default function AppGuide({
         )}
       </div>
     </div>
+  );
+}
+
+/** Chrome flags new, rarely downloaded installers as suspicious until they build reputation. */
+function ChromeTip() {
+  return (
+    <span className="app-guide-tip">
+      Nếu Chrome báo “tệp đáng ngờ”, nhấn <b>Ctrl+J</b> để mở danh sách tải xuống, bấm vào file PDFSign-setup.exe rồi chọn <b>Giữ lại / Tải xuống</b>.
+    </span>
   );
 }
 
