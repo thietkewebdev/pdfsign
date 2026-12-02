@@ -8,6 +8,7 @@ pub mod error;
 pub mod pcsc;
 pub mod syscerts;
 pub mod token;
+pub mod wincert;
 
 pub use cryptoki::types::AuthPin;
 pub use discovery::{discover, discover_present, ModuleCandidate};

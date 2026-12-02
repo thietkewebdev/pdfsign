@@ -241,16 +241,40 @@ impl Module {
                 cert.summary.valid_from.to_rfc3339(),
             ));
         }
-        let (session, key) = match find_private_key(&session, &cert) {
-            Ok(k) => (session, k),
+        let found = match find_private_key(&session, &cert) {
+            Ok(k) => Ok((session, k)),
             // Some drivers only show private keys to a read-write session.
             Err(first) => match self.open_rw_session(slot_index, pin) {
-                Ok(rw) => match find_private_key(&rw, &cert) {
-                    Ok(k) => (rw, k),
-                    Err(_) => return Err(first),
-                },
-                Err(_) => return Err(first),
+                Ok(rw) => find_private_key(&rw, &cert)
+                    .map(|k| (rw, k))
+                    .map_err(|_| first),
+                Err(_) => Err(first),
             },
+        };
+        let (session, key) = match found {
+            Ok(v) => v,
+            Err(e) => {
+                // The driver hides the private key from PKCS#11 (Vina-CA SmartSign): sign through
+                // the Windows certificate store, where the vendor's token manager registers it.
+                let mut pool: Vec<Vec<u8>> = certs.iter().map(|c| c.der.clone()).collect();
+                pool.extend(crate::syscerts::system_ca_certs());
+                let chain = pdfsign_core::complete_chain(&cert.der, &pool);
+                return match crate::wincert::StoreKey::find(&cert.der, Some(pin.expose_secret())) {
+                    Some(store) => Ok(TokenSigner {
+                        session: None,
+                        key: None,
+                        store: Some(store),
+                        cert,
+                        chain,
+                        mechanism: SignMechanism::RsaPkcsDigestInfo,
+                        context_pin: None,
+                    }),
+                    None => Err(TokenError::new(
+                        e.code,
+                        format!("{} windowsStore=missing", e.detail),
+                    )),
+                };
+            }
         };
         // Token CA certs first, then the OS store (where CA drivers install intermediates).
         let mut pool: Vec<Vec<u8>> = certs.iter().map(|c| c.der.clone()).collect();
@@ -275,8 +299,9 @@ impl Module {
             });
         let context_pin = always_auth.then(|| AuthPin::from(pin.expose_secret().to_string()));
         Ok(TokenSigner {
-            session,
-            key,
+            session: Some(session),
+            key: Some(key),
+            store: None,
             cert,
             chain,
             mechanism,
@@ -547,8 +572,10 @@ pub enum SignMechanism {
 }
 
 pub struct TokenSigner {
-    session: Session,
-    key: ObjectHandle,
+    /// PKCS#11 session holding the key; None when signing through the Windows store.
+    session: Option<Session>,
+    key: Option<ObjectHandle>,
+    store: Option<crate::wincert::StoreKey>,
     cert: TokenCert,
     chain: Vec<Vec<u8>>,
     mechanism: SignMechanism,
@@ -566,8 +593,8 @@ impl TokenSigner {
     }
 
     fn context_login(&self) -> std::result::Result<(), String> {
-        if let Some(pin) = &self.context_pin {
-            self.session
+        if let (Some(pin), Some(session)) = (&self.context_pin, &self.session) {
+            session
                 .login(UserType::ContextSpecific, Some(pin))
                 .map_err(err_string)?;
         }
@@ -588,7 +615,10 @@ impl TokenSigner {
             }
             SignMechanism::Sha256RsaPkcs => (Mechanism::Sha256RsaPkcs, message.to_vec()),
         };
-        self.session.sign(&mechanism, self.key, &data)
+        match (&self.session, self.key) {
+            (Some(session), Some(key)) => session.sign(&mechanism, key, &data),
+            _ => Err(CkError::NotSupported),
+        }
     }
 }
 
@@ -622,15 +652,24 @@ impl RawSigner for TokenSigner {
     }
 
     fn sign_sha256_digest(&mut self, digest: &[u8; 32]) -> std::result::Result<Vec<u8>, String> {
+        if let Some(store) = &self.store {
+            return store.sign_sha256_digest(digest);
+        }
         self.context_login()?;
         let mut digest_info = SHA256_DIGEST_INFO_PREFIX.to_vec();
         digest_info.extend_from_slice(digest);
-        self.session
-            .sign(&Mechanism::RsaPkcs, self.key, &digest_info)
-            .map_err(err_string)
+        match (&self.session, self.key) {
+            (Some(session), Some(key)) => session
+                .sign(&Mechanism::RsaPkcs, key, &digest_info)
+                .map_err(err_string),
+            _ => Err("GENERAL: không có phiên ký".into()),
+        }
     }
 
     fn sign_sha256_message(&mut self, message: &[u8]) -> std::result::Result<Vec<u8>, String> {
+        if let Some(store) = &self.store {
+            return store.sign_sha256_digest(&pdfsign_core::cades::sha256(message));
+        }
         self.context_login()?;
         match self.sign_with(self.mechanism, message) {
             Ok(sig) => Ok(sig),
@@ -651,6 +690,8 @@ impl RawSigner for TokenSigner {
 
 impl Drop for TokenSigner {
     fn drop(&mut self) {
-        let _ = self.session.logout();
+        if let Some(session) = &self.session {
+            let _ = session.logout();
+        }
     }
 }

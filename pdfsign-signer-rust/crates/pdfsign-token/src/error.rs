@@ -100,6 +100,7 @@ impl TokenError {
 fn hint_for(detail: &str) -> Option<&'static str> {
     let table: &[(&str, &str)] = &[
         ("only RSA", "chứng thư trên token dùng khóa ECDSA, PDFSign hiện chỉ ký được chứng thư RSA"),
+        ("windowsStore=missing", "token không cho dùng khóa ký trực tiếp và chứng thư chưa có trong kho chứng thư của Windows. Mở phần mềm quản lý token của nhà cung cấp, đăng ký (cài) chứng thư vào Windows rồi thử lại"),
         ("keys=0 ", "driver của token không cho đọc khóa ký. Đóng phần mềm quản lý token của nhà cung cấp, rút token cắm lại rồi thử lại"),
         ("no private key", "token có chứng thư nhưng không tìm thấy khóa bí mật đi kèm. Thử rút token cắm lại, hoặc dùng phần mềm của nhà cung cấp để kiểm tra chứng thư"),
         ("CKR_FunctionFailed", "driver token báo thao tác thất bại. Rút token cắm lại rồi thử lại, nếu vẫn lỗi hãy đóng phần mềm quản lý token của nhà cung cấp"),
