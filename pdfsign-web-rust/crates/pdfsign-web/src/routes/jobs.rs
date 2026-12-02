@@ -517,9 +517,33 @@ pub async fn signer_file(
 pub async fn complete(
     State(state): State<AppState>,
     headers: HeaderMap,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> AppResult<Json<Value>> {
     let job = load_job_for_access(&state, &headers).await?;
+    let job_id = job.id.clone();
+    let res = complete_job(&state, &headers, multipart, job).await;
+    // Keep why the last upload was refused, so the admin can see why a file has no signed copy.
+    if let Err(e) = &res {
+        let code = e.code.unwrap_or("COMPLETE_FAILED");
+        let _ = sqlx::query(
+            "UPDATE signing_jobs SET last_error_code = $2 WHERE id = $1 AND status <> 'COMPLETED'",
+        )
+        .bind(&job_id)
+        .bind(code)
+        .execute(&state.db)
+        .await;
+        tracing::warn!(job = %job_id, code, error = %e.message, "signed upload refused");
+    }
+    res
+}
+
+async fn complete_job(
+    state: &AppState,
+    headers: &HeaderMap,
+    mut multipart: Multipart,
+    job: JobRow,
+) -> AppResult<Json<Value>> {
+    let state = state.clone();
 
     let idem_header = headers
         .get("idempotency-key")

@@ -664,6 +664,10 @@ type DocRow = (
     i64,
     Option<i64>,
     i64,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<DateTime<Utc>>,
 );
 
 pub async fn list_documents(
@@ -693,8 +697,12 @@ pub async fn list_documents(
         r#"SELECT d.id, d.public_id, d.title, d.status, u.email, d.user_id, d.created_at, d.expires_at, d.purged_at,
                   (SELECT COUNT(*) FROM document_versions v WHERE v.document_id = d.id),
                   (SELECT SUM(v.size_bytes)::BIGINT FROM document_versions v WHERE v.document_id = d.id),
-                  (SELECT COUNT(*) FROM signing_jobs j WHERE j.document_id = d.id AND j.status = 'COMPLETED')
-           FROM documents d LEFT JOIN users u ON u.id = d.user_id {where_sql}
+                  (SELECT COUNT(*) FROM signing_jobs j WHERE j.document_id = d.id AND j.status = 'COMPLETED'),
+                  (SELECT COUNT(*) FROM signing_jobs j WHERE j.document_id = d.id),
+                  lj.status, lj.last_error_code, lj.launch_used_at
+           FROM documents d
+           LEFT JOIN LATERAL (SELECT status, last_error_code, launch_used_at FROM signing_jobs j
+                              WHERE j.document_id = d.id ORDER BY j.created_at DESC LIMIT 1) lj ON TRUE LEFT JOIN users u ON u.id = d.user_id {where_sql}
            ORDER BY d.created_at DESC LIMIT {PAGE} OFFSET $3"#
     ))
     .bind(&pattern)
@@ -709,6 +717,9 @@ pub async fn list_documents(
                 "id": r.0, "publicId": r.1, "title": r.2, "status": r.3, "ownerEmail": r.4, "guest": r.5.is_none(),
                 "createdAt": r.6.to_rfc3339(), "expiresAt": ts(r.7), "purgedAt": ts(r.8),
                 "versions": r.9, "sizeBytes": r.10.unwrap_or(0), "signatures": r.11,
+                // Why a document has no signed copy: never sent to the app, app never
+                // opened, or the last attempt failed with this code.
+                "jobs": r.12, "lastJobStatus": r.13, "lastJobError": r.14, "appOpenedAt": ts(r.15),
             })
         })
         .collect();

@@ -49,6 +49,10 @@ type ADoc = {
   versions: number;
   sizeBytes: number;
   signatures: number;
+  jobs?: number;
+  lastJobStatus?: string | null;
+  lastJobError?: string | null;
+  appOpenedAt?: string | null;
 };
 type APay = {
   id: string;
@@ -802,6 +806,7 @@ function DocumentsTab() {
                     <td>{bytes(x.sizeBytes)}</td>
                     <td>
                       {x.versions} / {x.signatures}
+                      {x.signatures === 0 && <span className="adm-sign-state">{signState(x)}</span>}
                     </td>
                     <td>{dt(x.createdAt)}</td>
                     <td>{gone ? (x.status === "PURGED" ? "Đã xóa" : "Đã hết hạn") : dt(x.expiresAt)}</td>
@@ -1181,6 +1186,23 @@ type BankTx = {
   receivedAt: string;
   orderUserEmail?: string | null;
 };
+
+const JOB_ERRORS: Record<string, string> = {
+  APP_OUTDATED: "app cũ, cần cập nhật",
+  JOB_EXPIRED: "phiên ký hết hạn",
+  PLAN_QUOTA_REACHED: "hết lượt ký của gói",
+  STORAGE_FULL: "hết dung lượng",
+  FILE_TOO_LARGE: "file ký quá lớn",
+  COMPLETE_FAILED: "server không nhận file đã ký",
+};
+
+/** Why a document has no signed copy yet, from its last signing attempt. */
+function signState(x: { jobs?: number; lastJobStatus?: string | null; lastJobError?: string | null; appOpenedAt?: string | null }) {
+  if (!x.jobs) return "Chưa bấm Ký";
+  if (x.lastJobError) return `Lỗi: ${JOB_ERRORS[x.lastJobError] || x.lastJobError}`;
+  if (!x.appOpenedAt) return x.lastJobStatus === "EXPIRED" ? "App không mở, phiên hết hạn" : "Đã bấm Ký, app chưa mở";
+  return "App đã mở, chưa ký xong";
+}
 
 const TX_STATUS: Record<string, string> = {
   unmatched: "Không có mã đơn",
