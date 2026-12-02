@@ -9,6 +9,21 @@
 //! The PIN already passed a PKCS#11 login, so it is handed to the provider to avoid a second
 //! prompt; providers that refuse it show their own PIN dialog.
 
+use std::sync::atomic::{AtomicIsize, Ordering};
+
+static PARENT_WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+/// Window that owns the token software's own dialogs (PIN prompt): they then open on top of
+/// it instead of behind an always-on-top window. 0 = no owner.
+pub fn set_parent_window(hwnd: isize) {
+    PARENT_WINDOW.store(hwnd, Ordering::SeqCst);
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parent_window() -> isize {
+    PARENT_WINDOW.load(Ordering::SeqCst)
+}
+
 /// A certificate in the Windows store whose private key Windows can use.
 pub struct StoreKey(imp::Key);
 
@@ -35,7 +50,8 @@ mod imp {
         CALG_SHA_256, CERT_CONTEXT, CERT_NCRYPT_KEY_SPEC, CERT_STORE_OPEN_EXISTING_FLAG,
         CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG, CERT_SYSTEM_STORE_CURRENT_USER,
         CERT_SYSTEM_STORE_LOCAL_MACHINE, CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG, HP_HASHVAL,
-        NCRYPT_PIN_PROPERTY, PP_KEYEXCHANGE_PIN, PP_SIGNATURE_PIN,
+        NCRYPT_PIN_PROPERTY, NCRYPT_WINDOW_HANDLE_PROPERTY, PP_CLIENT_HWND, PP_KEYEXCHANGE_PIN,
+        PP_SIGNATURE_PIN,
     };
 
     pub struct Key {
@@ -144,6 +160,14 @@ mod imp {
         }
 
         pub fn sign(&self, digest: &[u8; 32]) -> Result<Vec<u8>, String> {
+            let hwnd = super::parent_window();
+            if hwnd != 0 {
+                // CryptoAPI: owner window for every CSP dialog of this process.
+                // SAFETY: PP_CLIENT_HWND with a NULL provider takes a pointer to an HWND.
+                unsafe {
+                    CryptSetProvParam(0, PP_CLIENT_HWND, &hwnd as *const isize as *const u8, 0);
+                }
+            }
             let mut handle: usize = 0;
             let mut spec: u32 = 0;
             let mut must_free: windows_sys::core::BOOL = 0;
@@ -187,6 +211,16 @@ mod imp {
             // SAFETY: `key` is a live NCRYPT_KEY_HANDLE; every buffer pointer and length below
             // describes a live local of that size.
             unsafe {
+                let hwnd = super::parent_window();
+                if hwnd != 0 {
+                    NCryptSetProperty(
+                        key,
+                        NCRYPT_WINDOW_HANDLE_PROPERTY,
+                        &hwnd as *const isize as *const u8,
+                        std::mem::size_of::<isize>() as u32,
+                        0,
+                    );
+                }
                 if let Some(pin) = &self.pin {
                     let w = wide(pin);
                     NCryptSetProperty(

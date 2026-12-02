@@ -500,6 +500,7 @@ async fn sign_job(app: tauri::AppHandle, req: SignRequest) -> UiResult<Vec<FileR
             &CertSelector::Serial(req.cert_serial.clone()),
         )?;
         drop(pin);
+        make_room_for_token_dialog(&app, MAIN_LABEL, &signer);
         // Remember the token and certificate, never the PIN.
         let mut settings = Settings::load(&config_dir());
         settings.last_module = Some(req.module.clone());
@@ -584,6 +585,26 @@ struct WebSignResult {
     signed_download_url: String,
 }
 
+/// When the token signs through Windows, its software opens its own PIN dialog: make `label`
+/// the owner of that dialog and stop keeping the window on top, so the dialog is in front.
+fn make_room_for_token_dialog(
+    app: &tauri::AppHandle,
+    label: &str,
+    signer: &pdfsign_token::TokenSigner,
+) {
+    if !signer.via_windows_store() {
+        return;
+    }
+    support_log("signing through the Windows certificate store");
+    if let Some(win) = app.get_webview_window(label) {
+        let _ = win.set_always_on_top(false);
+        #[cfg(windows)]
+        if let Ok(h) = win.hwnd() {
+            pdfsign_token::wincert::set_parent_window(h.0 as isize);
+        }
+    }
+}
+
 /// Handshake → fetch job → sign with token PIN → complete (protocol v1).
 #[tauri::command]
 async fn web_sign(app: tauri::AppHandle, req: WebSignRequest) -> UiResult<WebSignResult> {
@@ -606,6 +627,7 @@ async fn web_sign(app: tauri::AppHandle, req: WebSignRequest) -> UiResult<WebSig
             &CertSelector::Serial(req.cert_serial.clone()),
         )?;
         drop(pin);
+        make_room_for_token_dialog(&app, QUICK_LABEL, &signer);
 
         let mut settings = Settings::load(&config_dir());
         settings.last_module = Some(req.module.clone());

@@ -588,6 +588,12 @@ impl TokenSigner {
         &self.cert
     }
 
+    /// Signs through the Windows certificate store: the token software may show its own PIN
+    /// dialog, so the app should not keep a window above it.
+    pub fn via_windows_store(&self) -> bool {
+        self.store.is_some()
+    }
+
     pub fn mechanism(&self) -> SignMechanism {
         self.mechanism
     }
