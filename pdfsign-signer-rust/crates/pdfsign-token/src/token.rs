@@ -351,17 +351,83 @@ fn trim_zeros(v: &[u8]) -> &[u8] {
 /// then the rules of `_private_key_objects_for_cert` / `_find_matching_key` in pades_signer.py
 /// (CKA_ID ignoring trailing NULs, label, only key, same index), but never a key whose modulus
 /// is known to differ: that would produce a signature that does not match the embedded cert.
-fn find_private_key(session: &Session, cert: &TokenCert) -> Result<ObjectHandle> {
-    let mut keys = session.find_objects(&[Attribute::Class(ObjectClass::PRIVATE_KEY)])?;
-    if keys.is_empty() {
-        // Some drivers only answer searches that also name CKA_TOKEN.
-        keys = session
-            .find_objects(&[
-                Attribute::Class(ObjectClass::PRIVATE_KEY),
-                Attribute::Token(true),
-            ])
-            .unwrap_or_default();
+/// Private key handles for `cert`. Drivers differ in which searches they answer: some list
+/// keys only for a template that also names CKA_TOKEN, CKA_ID or the label, and a few only
+/// show them in an unfiltered listing.
+fn search_private_keys(session: &Session, cert: &TokenCert) -> Vec<ObjectHandle> {
+    let class = || Attribute::Class(ObjectClass::PRIVATE_KEY);
+    let mut templates: Vec<Vec<Attribute>> = vec![
+        vec![class()],
+        vec![class(), Attribute::Token(true)],
+        vec![class(), Attribute::KeyType(KeyType::RSA)],
+    ];
+    if let Some(id) = cert.id.clone().filter(|v| !v.is_empty()) {
+        templates.push(vec![class(), Attribute::Id(id.clone())]);
+        templates.push(vec![Attribute::Id(id)]);
     }
+    if !cert.label.is_empty() {
+        templates.push(vec![
+            class(),
+            Attribute::Label(cert.label.as_bytes().to_vec()),
+        ]);
+    }
+    templates.push(Vec::new());
+    for t in &templates {
+        let Ok(found) = session.find_objects(t) else {
+            continue;
+        };
+        let keys: Vec<ObjectHandle> = found
+            .into_iter()
+            .filter(|h| object_class(session, *h) == Some(ObjectClass::PRIVATE_KEY))
+            .collect();
+        if !keys.is_empty() {
+            return keys;
+        }
+    }
+    Vec::new()
+}
+
+fn object_class(session: &Session, h: ObjectHandle) -> Option<ObjectClass> {
+    session
+        .get_attributes(h, &[AttributeType::Class])
+        .ok()?
+        .into_iter()
+        .find_map(|a| match a {
+            Attribute::Class(c) => Some(c),
+            _ => None,
+        })
+}
+
+/// "certificate×2, public key×1": what the token shows this session, for support.
+fn describe_objects(session: &Session) -> String {
+    let Ok(all) = session.find_objects(&[]) else {
+        return "listing refused".into();
+    };
+    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+    for h in all {
+        let name = match object_class(session, h) {
+            Some(c) if c == ObjectClass::CERTIFICATE => "certificate".to_string(),
+            Some(c) if c == ObjectClass::PUBLIC_KEY => "public key".to_string(),
+            Some(c) if c == ObjectClass::PRIVATE_KEY => "private key".to_string(),
+            Some(c) if c == ObjectClass::SECRET_KEY => "secret key".to_string(),
+            Some(c) if c == ObjectClass::DATA => "data".to_string(),
+            Some(c) => format!("{c:?}"),
+            None => "unknown".to_string(),
+        };
+        *counts.entry(name).or_default() += 1;
+    }
+    if counts.is_empty() {
+        return "none".into();
+    }
+    counts
+        .into_iter()
+        .map(|(k, n)| format!("{k}×{n}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn find_private_key(session: &Session, cert: &TokenCert) -> Result<ObjectHandle> {
+    let keys = search_private_keys(session, cert);
     let mut infos = Vec::new();
     for k in keys {
         // Read one attribute at a time: some drivers fail the whole call when one is missing.
@@ -444,6 +510,7 @@ fn find_private_key(session: &Session, cert: &TokenCert) -> Result<ObjectHandle>
         }
     }
     let hex = |v: &[u8]| v.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let objects = describe_objects(session);
     let ids: Vec<String> = infos
         .iter()
         .map(|(_, id, label, _, m)| {
@@ -458,12 +525,13 @@ fn find_private_key(session: &Session, cert: &TokenCert) -> Result<ObjectHandle>
     Err(TokenError::new(
         ErrorCode::General,
         format!(
-            "no private key matches the selected certificate (keys={} rsa={} certId={} certLabel={} keys=[{}])",
+            "no private key matches the selected certificate (keys={} rsa={} certId={} certLabel={} keys=[{}] objects=[{}])",
             infos.len(),
             rsa.len(),
             cid.map(hex).unwrap_or_else(|| "-".into()),
             if cert.label.is_empty() { "-" } else { &cert.label },
-            ids.join(", ")
+            ids.join(", "),
+            objects
         ),
     ))
 }
