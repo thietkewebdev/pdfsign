@@ -164,6 +164,16 @@ impl Module {
         Ok(session)
     }
 
+    fn open_rw_session(&self, slot_index: usize, pin: &AuthPin) -> Result<Session> {
+        let (slot, _) = self.slot(slot_index)?;
+        let session = self.ctx.open_rw_session(slot)?;
+        match session.login(UserType::User, Some(pin)) {
+            Ok(()) | Err(CkError::Pkcs11(RvError::UserAlreadyLoggedIn, _)) => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(session)
+    }
+
     /// List X.509 certificates. Many tokens expose certs without login; pass a PIN otherwise.
     pub fn list_certs(&self, slot_index: usize, pin: Option<&AuthPin>) -> Result<Vec<TokenCert>> {
         let session = self.open_session(slot_index, pin)?;
@@ -231,7 +241,17 @@ impl Module {
                 cert.summary.valid_from.to_rfc3339(),
             ));
         }
-        let key = find_private_key(&session, &cert)?;
+        let (session, key) = match find_private_key(&session, &cert) {
+            Ok(k) => (session, k),
+            // Some drivers only show private keys to a read-write session.
+            Err(first) => match self.open_rw_session(slot_index, pin) {
+                Ok(rw) => match find_private_key(&rw, &cert) {
+                    Ok(k) => (rw, k),
+                    Err(_) => return Err(first),
+                },
+                Err(_) => return Err(first),
+            },
+        };
         // Token CA certs first, then the OS store (where CA drivers install intermediates).
         let mut pool: Vec<Vec<u8>> = certs.iter().map(|c| c.der.clone()).collect();
         pool.extend(crate::syscerts::system_ca_certs());
@@ -332,40 +352,43 @@ fn trim_zeros(v: &[u8]) -> &[u8] {
 /// (CKA_ID ignoring trailing NULs, label, only key, same index), but never a key whose modulus
 /// is known to differ: that would produce a signature that does not match the embedded cert.
 fn find_private_key(session: &Session, cert: &TokenCert) -> Result<ObjectHandle> {
-    let keys = session.find_objects(&[Attribute::Class(ObjectClass::PRIVATE_KEY)])?;
+    let mut keys = session.find_objects(&[Attribute::Class(ObjectClass::PRIVATE_KEY)])?;
+    if keys.is_empty() {
+        // Some drivers only answer searches that also name CKA_TOKEN.
+        keys = session
+            .find_objects(&[
+                Attribute::Class(ObjectClass::PRIVATE_KEY),
+                Attribute::Token(true),
+            ])
+            .unwrap_or_default();
+    }
     let mut infos = Vec::new();
     for k in keys {
-        let attrs = session.get_attributes(
-            k,
-            &[
-                AttributeType::Id,
-                AttributeType::Label,
-                AttributeType::KeyType,
-            ],
-        )?;
-        let (mut id, mut label, mut kt) = (None, String::new(), None);
-        for a in attrs {
-            match a {
-                Attribute::Id(v) => id = Some(v),
-                Attribute::Label(v) => {
-                    label = String::from_utf8_lossy(&v)
-                        .trim_end_matches('\0')
-                        .to_string()
-                }
-                Attribute::KeyType(t) => kt = Some(t),
-                _ => {}
-            }
-        }
-        let modulus = session
-            .get_attributes(k, &[AttributeType::Modulus])
-            .ok()
-            .and_then(|attrs| {
-                attrs.into_iter().find_map(|a| match a {
-                    Attribute::Modulus(m) => Some(trim_zeros(&m).to_vec()),
-                    _ => None,
-                })
-            })
-            .filter(|m| !m.is_empty());
+        // Read one attribute at a time: some drivers fail the whole call when one is missing.
+        let one = |t: AttributeType| {
+            session
+                .get_attributes(k, &[t])
+                .ok()
+                .and_then(|v| v.into_iter().next())
+        };
+        let id = match one(AttributeType::Id) {
+            Some(Attribute::Id(v)) => Some(v),
+            _ => None,
+        };
+        let label = match one(AttributeType::Label) {
+            Some(Attribute::Label(v)) => String::from_utf8_lossy(&v)
+                .trim_end_matches('\0')
+                .to_string(),
+            _ => String::new(),
+        };
+        let kt = match one(AttributeType::KeyType) {
+            Some(Attribute::KeyType(t)) => Some(t),
+            _ => None,
+        };
+        let modulus = match one(AttributeType::Modulus) {
+            Some(Attribute::Modulus(m)) => Some(trim_zeros(&m).to_vec()).filter(|m| !m.is_empty()),
+            _ => None,
+        };
         infos.push((k, id, label, kt, modulus));
     }
     let cert_modulus = cert.summary.rsa_modulus.as_deref().map(trim_zeros);
@@ -373,40 +396,75 @@ fn find_private_key(session: &Session, cert: &TokenCert) -> Result<ObjectHandle>
         if let Some((k, ..)) = infos.iter().find(|(.., m)| m.as_deref() == Some(cm)) {
             return Ok(*k);
         }
-    }
-    let pool: Vec<_> = infos
-        .iter()
-        .filter(|(_, _, _, kt, _)| kt.is_none() || *kt == Some(KeyType::RSA))
-        .filter(|(.., m)| m.is_none() || cert_modulus.is_none())
-        .collect();
-
-    if let Some(cid) = cert
-        .id
-        .as_deref()
-        .map(normalize_id)
-        .filter(|c| !c.is_empty())
-    {
-        if let Some((k, ..)) = pool
+        // A few drivers report the modulus little-endian.
+        let reversed: Vec<u8> = cm.iter().rev().copied().collect();
+        if let Some((k, ..)) = infos
             .iter()
-            .find(|(_, id, ..)| id.as_deref().map(normalize_id) == Some(cid))
+            .find(|(.., m)| m.as_deref().map(trim_zeros) == Some(trim_zeros(&reversed)))
         {
             return Ok(*k);
         }
     }
-    if !cert.label.is_empty() {
-        if let Some((k, ..)) = pool.iter().find(|(_, _, l, ..)| *l == cert.label) {
+    let rsa: Vec<_> = infos
+        .iter()
+        .filter(|(_, _, _, kt, _)| kt.is_none() || *kt == Some(KeyType::RSA))
+        .collect();
+    let cid = cert
+        .id
+        .as_deref()
+        .map(normalize_id)
+        .filter(|c| !c.is_empty());
+    // First keys whose modulus is unknown (safe), then, if the driver's modulus looks wrong,
+    // every RSA key: the server checks the finished signature against the certificate, so a
+    // wrong pick is refused there rather than producing a bad file.
+    let strict: Vec<_> = rsa
+        .iter()
+        .copied()
+        .filter(|(.., m)| m.is_none() || cert_modulus.is_none())
+        .collect();
+    for pool in [strict, rsa.clone()] {
+        if let Some(cid) = cid {
+            if let Some((k, ..)) = pool
+                .iter()
+                .find(|(_, id, ..)| id.as_deref().map(normalize_id) == Some(cid))
+            {
+                return Ok(*k);
+            }
+        }
+        if !cert.label.is_empty() {
+            if let Some((k, ..)) = pool.iter().find(|(_, _, l, ..)| *l == cert.label) {
+                return Ok(*k);
+            }
+        }
+        if pool.len() == 1 {
+            return Ok(pool[0].0);
+        }
+        if let Some((k, ..)) = pool.get(cert.index) {
             return Ok(*k);
         }
     }
-    if pool.len() == 1 {
-        return Ok(pool[0].0);
-    }
-    if let Some((k, ..)) = pool.get(cert.index) {
-        return Ok(*k);
-    }
+    let hex = |v: &[u8]| v.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let ids: Vec<String> = infos
+        .iter()
+        .map(|(_, id, label, _, m)| {
+            format!(
+                "{}/{}/{}",
+                id.as_deref().map(hex).unwrap_or_else(|| "-".into()),
+                if label.is_empty() { "-" } else { label },
+                m.as_ref().map(|m| m.len() * 8).unwrap_or(0)
+            )
+        })
+        .collect();
     Err(TokenError::new(
         ErrorCode::General,
-        "no private key matches the selected certificate (modulus/CKA_ID/label)",
+        format!(
+            "no private key matches the selected certificate (keys={} rsa={} certId={} certLabel={} keys=[{}])",
+            infos.len(),
+            rsa.len(),
+            cid.map(hex).unwrap_or_else(|| "-".into()),
+            if cert.label.is_empty() { "-" } else { &cert.label },
+            ids.join(", ")
+        ),
     ))
 }
 

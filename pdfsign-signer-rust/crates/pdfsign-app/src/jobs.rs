@@ -136,6 +136,11 @@ pub fn output_path(spec: &OutputSpec, input: &Path, overwrite: bool) -> PathBuf 
 }
 
 /// Sign one PDF in memory: one signature per placement, then LTV/LTA once for all of them.
+/// How many signatures one pass of `job` adds to a file.
+fn new_sigs_count(job: &SignJob) -> usize {
+    job.placements.len().max(1)
+}
+
 pub fn sign_bytes(
     input: &[u8],
     job: &SignJob,
@@ -247,6 +252,15 @@ pub fn sign_bytes(
         if achieved == PadesLevel::BLT && dts.warnings.is_empty() {
             achieved = PadesLevel::BLTA;
         }
+    }
+    // Never save a file whose new signatures do not check out (e.g. a token driver that handed
+    // us a key not belonging to the certificate): say so instead.
+    let reports = pdfsign_core::verify_pdf(&pdf)?;
+    if let Some(bad) = reports.iter().rev().take(new_sigs_count(job)).find(|r| !r.is_intact()) {
+        return Err(AppError::Other(format!(
+            "chữ ký vừa tạo không khớp với chứng thư ({}). Token có thể đang dùng khóa của chứng thư khác: chọn đúng chứng thư hoặc liên hệ nhà cung cấp token.",
+            bad.field_name
+        )));
     }
     Ok((pdf, achieved, warnings))
 }
