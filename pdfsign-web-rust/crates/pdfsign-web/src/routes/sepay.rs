@@ -11,6 +11,10 @@
 //!
 //! Anything that cannot be matched safely (no code, short payment, order
 //! already paid) is kept for an admin to resolve from the admin panel.
+//!
+//! The bank account may also take money for other businesses: SePay reports
+//! every transfer into it. A transfer with no PDFSign code and an amount that
+//! is not a PDFSign price is stored as `foreign` and kept out of the admin queue.
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -333,6 +337,49 @@ fn find_codes(prefix: &str, code: Option<&str>, texts: &[Option<&str>]) -> Vec<S
     out
 }
 
+/// Every amount a PDFSign plan can cost (monthly and yearly).
+fn plan_prices() -> Vec<i64> {
+    crate::plans::all_plans()
+        .iter()
+        .flat_map(|p| [p.monthly_vnd, p.yearly_vnd])
+        .flatten()
+        .filter(|v| *v > 0)
+        .collect()
+}
+
+/// A transfer without a PDFSign code at an amount no PDFSign plan costs: money for another
+/// business on the same bank account. Overpaying slightly still counts as ours.
+fn looks_foreign(codes: &[String], amount: i64) -> bool {
+    codes.is_empty()
+        && !plan_prices()
+            .iter()
+            .any(|p| amount >= *p && amount <= p + p / 10)
+}
+
+/// Move transfers stored as "no code" before `foreign` existed out of the admin queue.
+pub async fn reclassify_foreign(state: &AppState) {
+    let prices = plan_prices();
+    let res = sqlx::query(
+        r#"UPDATE bank_transactions t
+           SET status = 'foreign', note = 'Không phải giao dịch PDFSign (không có mã, số tiền không khớp gói)'
+           WHERE t.status = 'unmatched' AND t.code IS NULL AND t.order_id IS NULL
+             AND NOT EXISTS (SELECT 1 FROM unnest($1::bigint[]) p WHERE t.amount_vnd BETWEEN p AND p + p / 10)"#,
+    )
+    .bind(&prices)
+    .execute(&state.db)
+    .await;
+    match res {
+        Ok(r) if r.rows_affected() > 0 => {
+            tracing::info!(
+                moved = r.rows_affected(),
+                "bank transfers marked as not PDFSign"
+            )
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "reclassify foreign transfers failed"),
+    }
+}
+
 fn as_i64(v: &Option<Value>) -> i64 {
     match v {
         Some(Value::Number(n)) => n
@@ -469,6 +516,19 @@ async fn process(state: &AppState, t: &SepayTx, provider_id: &str, raw: &[u8]) -
         return Ok(());
     }
 
+    if looks_foreign(&codes, amount) {
+        set_status(
+            "foreign",
+            None,
+            None,
+            Some("Không phải giao dịch PDFSign (không có mã, số tiền không khớp gói)".into()),
+        )
+        .execute(&mut *db)
+        .await?;
+        db.commit().await?;
+        return Ok(());
+    }
+
     // First code that names a real order wins.
     type Ord = (String, String, String, String, i32, i64, String);
     let mut order: Option<Ord> = None;
@@ -485,14 +545,13 @@ async fn process(state: &AppState, t: &SepayTx, provider_id: &str, raw: &[u8]) -
         }
     }
     let Some((order_id, code, user_id, plan_id, months, order_amount, order_status)) = order else {
-        set_status(
-            "unmatched",
-            None,
-            None,
-            Some("Không tìm thấy mã đơn trong nội dung".into()),
-        )
-        .execute(&mut *db)
-        .await?;
+        let note = match codes.first() {
+            Some(c) => format!("Có mã {c} nhưng không có đơn nào mang mã này"),
+            None => "Đúng số tiền gói nhưng nội dung không có mã đơn".into(),
+        };
+        set_status("unmatched", None, None, Some(note))
+            .execute(&mut *db)
+            .await?;
         db.commit().await?;
         return Ok(());
     };
@@ -832,6 +891,19 @@ mod tests {
         // 0/O/1/I are not in the alphabet → not a code.
         assert!(find_codes("PDS", None, &[Some("PDSO0I1AB")]).is_empty());
         assert!(find_codes("PDS", None, &[Some("chuyen tien")]).is_empty());
+    }
+
+    #[test]
+    fn foreign_transfers_are_told_apart() {
+        // 50.000đ "DH…" orders of another shop on the same account.
+        assert!(looks_foreign(&[], 50_000));
+        assert!(looks_foreign(&[], 2_000_000));
+        // A PDFSign price without a code may be a customer who forgot the content.
+        assert!(!looks_foreign(&[], 100_000));
+        assert!(!looks_foreign(&[], 100_500));
+        assert!(!looks_foreign(&[], 1_000_000));
+        // Anything carrying our code is ours.
+        assert!(!looks_foreign(&["PDS7K3QXA".into()], 50_000));
     }
 
     #[test]

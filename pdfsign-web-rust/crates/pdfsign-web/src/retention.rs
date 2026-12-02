@@ -234,6 +234,7 @@ pub fn spawn_cleanup_loop(state: AppState) {
                 }
             }
             crate::routes::sepay::expire_orders(&state).await;
+            crate::routes::sepay::reclassify_foreign(&state).await;
             match expire_plans(&state).await {
                 Ok(n) if n > 0 => tracing::info!(expired = n, "paid plans expired to free"),
                 Ok(_) => {}

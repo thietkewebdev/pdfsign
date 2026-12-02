@@ -102,6 +102,11 @@ exp1 = r["order"]["planExpiresAt"]
 s, b = hook(paid, auth="key")
 ok(s == 200 and b == {"success": True}, "SePay retry of the same id → success, no-op")
 ok(u.call("GET", f"/billing/orders/{o['id']}")[1]["order"]["planExpiresAt"] == exp1, "retry did not extend twice")
+# Other businesses share the bank account: SePay reports their transfers too.
+foreign = tx(50000, "DH34433 I2U2UMRW/806185")
+ok(hook(foreign)[0] == 200, "transfer of another shop acknowledged")
+forgot = tx(100000, "chuyen tien goi pro")
+ok(hook(forgot)[0] == 200, "PDFSign price without a code acknowledged")
 s, b = hook(tx(100000, f"{code} chuyen lan 2"))
 ok(s == 200, "second transfer to a paid order acknowledged (kept for admin)")
 
@@ -125,6 +130,11 @@ ok(s == 200, "admin lists transfers needing attention")
 mine = [t for t in r["transactions"] if (t["content"] or "").find(code) >= 0 or (t["content"] or "").lower().find(code.lower()) >= 0]
 kinds = sorted({t["status"] for t in mine})
 ok({"underpaid", "duplicate_order", "wrong_account"} <= set(kinds), f"attention list has {kinds}")
+contents = [t["content"] for t in r["transactions"]]
+ok("DH34433 I2U2UMRW/806185" not in contents, "another shop's transfer stays out of the admin queue")
+ok("chuyen tien goi pro" in contents, "a PDFSign price without a code waits for the admin")
+s, al = adm.call("GET", "/admin/bank-transactions?status=all")
+ok(any(t["content"] == "DH34433 I2U2UMRW/806185" and t["status"] == "foreign" for t in al["transactions"]), "it is still stored, marked as not PDFSign")
 under = next(t for t in mine if t["status"] == "underpaid")
 s, r = adm.call("POST", f"/admin/bank-transactions/{under['id']}/resolve", {"action": "assign", "user": email, "plan": "pro", "planPeriod": "monthly", "months": 1, "note": "khách bù sau"})
 ok(s == 200 and r["status"] == "resolved", "admin credits the underpaid transfer to the user")

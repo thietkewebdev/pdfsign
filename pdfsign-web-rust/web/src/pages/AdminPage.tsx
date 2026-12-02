@@ -1184,6 +1184,7 @@ type BankTx = {
 
 const TX_STATUS: Record<string, string> = {
   unmatched: "Không có mã đơn",
+  foreign: "Không phải của PDFSign",
   underpaid: "Chuyển thiếu",
   duplicate_order: "Đơn đã thanh toán",
   wrong_account: "Sai tài khoản nhận",
