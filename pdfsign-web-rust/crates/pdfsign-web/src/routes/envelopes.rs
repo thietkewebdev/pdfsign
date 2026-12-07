@@ -16,6 +16,7 @@
 use crate::auth::AuthUser;
 use crate::crypto::{
     deep_link, envelope_link_mac, envelope_link_ok, generate_id, generate_jti, issue_launch_jwt,
+    reminder_link_check, reminder_link_token, ReminderLinkError, REMINDER_LINK_DAYS,
 };
 use crate::error::{AppError, AppResult};
 use crate::placement::Placement;
@@ -24,7 +25,7 @@ use crate::state::AppState;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
+use axum::{Form, Json};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use rand::Rng;
 use serde::Deserialize;
@@ -97,6 +98,8 @@ struct EnvRow {
     parent_id: Option<String>,
     verify_code: Option<String>,
     signing_mode: String,
+    /// Contract expiry reminders switched off (NULL = still reminded).
+    reminder_muted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(FromRow, Clone)]
@@ -141,7 +144,7 @@ struct DocRow {
     final_sha256: Option<String>,
 }
 
-const ENV_COLS: &str = "id, user_id, document_id, title, message, status, current_order, original_sha256, final_sha256, expires_at, completed_at, created_at, doc_type, doc_number, counterparty, value_vnd, effective_date, expiry_date, parent_id, verify_code, signing_mode";
+const ENV_COLS: &str = "id, user_id, document_id, title, message, status, current_order, original_sha256, final_sha256, expires_at, completed_at, created_at, doc_type, doc_number, counterparty, value_vnd, effective_date, expiry_date, parent_id, verify_code, signing_mode, reminder_muted_at";
 const SIGNER_COLS: &str = "id, envelope_id, order_index, name, email, method, boxes_json, status, link_nonce, invited_at, viewed_at, signed_at, declined_at, decline_reason, reminder_count, otp_hash, otp_expires_at, otp_attempts, otp_sent_count, otp_last_sent_at, otp_verified_at, sign_ip, sign_user_agent, cert_json, org, tax_code, job_title, party";
 
 fn ts(t: Option<DateTime<Utc>>) -> Value {
@@ -244,6 +247,8 @@ fn is_cc(s: &SignerRow) -> bool {
 
 struct Sender {
     display: String,
+    /// The account holder's full name, if given.
+    name: Option<String>,
     email: String,
     company: Option<String>,
     has_logo: bool,
@@ -262,11 +267,13 @@ async fn sender_of(state: &AppState, user_id: &str) -> Sender {
     match r {
         Some((email, name, company, logo)) => {
             let company = company.filter(|c| !c.trim().is_empty());
+            let name = name.filter(|n| !n.trim().is_empty());
             Sender {
                 display: company
                     .clone()
-                    .or(name.filter(|n| !n.trim().is_empty()))
+                    .or(name.clone())
                     .unwrap_or_else(|| email.clone()),
+                name,
                 email,
                 company,
                 has_logo: logo.is_some(),
@@ -274,6 +281,7 @@ async fn sender_of(state: &AppState, user_id: &str) -> Sender {
         }
         None => Sender {
             display: "PDFSign".into(),
+            name: None,
             email: String::new(),
             company: None,
             has_logo: false,
@@ -1139,6 +1147,8 @@ fn env_summary(state: &AppState, env: &EnvRow) -> Value {
         "verifyCode": env.verify_code,
         "verifyUrl": env.verify_code.as_deref().map(|c| verify_url(state, c)),
         "signingMode": env.signing_mode,
+        "reminderMuted": env.reminder_muted_at.is_some(),
+        "reminderMutedAt": ts(env.reminder_muted_at),
     })
 }
 
@@ -1233,6 +1243,12 @@ pub async fn list(
     let doc_type = q.doc_type.as_deref().filter(|t| !t.is_empty());
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
     let offset = q.offset.unwrap_or(0).max(0);
+    // "Sắp hết hiệu lực": soonest first, documents with reminders off last.
+    let order = if status == Some("expiring") {
+        "(reminder_muted_at IS NOT NULL), expiry_date, created_at DESC"
+    } else {
+        "created_at DESC"
+    };
     let total: i64 = sqlx::query_scalar(&format!(
         "SELECT COUNT(*) FROM envelopes WHERE {LIST_FILTER}"
     ))
@@ -1243,7 +1259,7 @@ pub async fn list(
     .fetch_one(&state.db)
     .await?;
     let rows: Vec<EnvRow> = sqlx::query_as(&format!(
-        "SELECT {ENV_COLS} FROM envelopes WHERE {LIST_FILTER} ORDER BY created_at DESC LIMIT $5 OFFSET $6"
+        "SELECT {ENV_COLS} FROM envelopes WHERE {LIST_FILTER} ORDER BY {order} LIMIT $5 OFFSET $6"
     ))
     .bind(&user.0.id)
     .bind(status)
@@ -2994,6 +3010,7 @@ pub async fn housekeeping(state: &AppState) -> anyhow::Result<(usize, usize)> {
     let expiring: Vec<EnvRow> = sqlx::query_as(&format!(
         r#"SELECT {ENV_COLS} FROM envelopes
            WHERE status = 'completed' AND expiry_date IS NOT NULL AND expiry_date >= CURRENT_DATE
+             AND reminder_muted_at IS NULL
              AND ((expiry_notice_stage IS NULL AND expiry_date <= CURRENT_DATE + 30)
                   OR (expiry_notice_stage = '30' AND expiry_date <= CURRENT_DATE + 7))
            LIMIT 200"#
@@ -3011,11 +3028,13 @@ pub async fn housekeeping(state: &AppState) -> anyhow::Result<(usize, usize)> {
                 crate::mail::contract_expiring(
                     &state.cfg,
                     &sender.email,
-                    &sender.display,
+                    sender.name.as_deref(),
                     &doc_label(env),
                     &exp.format("%d/%m/%Y").to_string(),
                     days,
                     &sender_page(state, &env.id),
+                    &mute_url(state, env),
+                    &mute_url(state, env),
                     &format!("{}-{stage}", env.id),
                 ),
             );
@@ -3036,4 +3055,251 @@ pub async fn housekeeping(state: &AppState) -> anyhow::Result<(usize, usize)> {
             .await?;
     }
     Ok((expired.len(), due.len()))
+}
+
+// ---------------------------------------------------------------------------
+// Expiry reminders: on/off per document, and the one-click links in the email
+// ---------------------------------------------------------------------------
+
+/// Only the document's owner may switch its reminders (accounts have no
+/// organisation yet; when they do, widen this check).
+async fn manageable(state: &AppState, user: &AuthUser, id: &str) -> AppResult<EnvRow> {
+    owned(state, user, id).await
+}
+
+async fn set_muted(
+    state: &AppState,
+    env: &EnvRow,
+    muted: bool,
+    via: &str,
+    headers: Option<&HeaderMap>,
+) -> AppResult<()> {
+    let changed = sqlx::query(if muted {
+        "UPDATE envelopes SET reminder_muted_at = NOW() WHERE id = $1 AND reminder_muted_at IS NULL"
+    } else {
+        "UPDATE envelopes SET reminder_muted_at = NULL WHERE id = $1 AND reminder_muted_at IS NOT NULL"
+    })
+    .bind(&env.id)
+    .execute(&state.db)
+    .await?
+    .rows_affected();
+    if changed > 0 {
+        let name = if muted {
+            "reminder_muted"
+        } else {
+            "reminder_unmuted"
+        };
+        event(state, &env.id, None, name, json!({ "via": via }), headers).await;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct ReminderBody {
+    pub muted: bool,
+}
+
+/// `PATCH /envelopes/{id}/reminder` `{ "muted": true|false }`.
+pub async fn set_reminder(
+    State(state): State<AppState>,
+    user: AuthUser,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<ReminderBody>,
+) -> AppResult<Json<Value>> {
+    let env = manageable(&state, &user, &id).await?;
+    set_muted(&state, &env, body.muted, "app", Some(&headers)).await?;
+    let env = load_env(&state, &id).await?;
+    Ok(Json(detail_json(&state, &env).await?))
+}
+
+#[derive(Deserialize)]
+pub struct ExpiryBody {
+    /// New "hiệu lực đến" date; null or absent clears it (no reminders then).
+    #[serde(rename = "expiryDate", default)]
+    pub expiry_date: Option<NaiveDate>,
+}
+
+/// `PATCH /envelopes/{id}/expiry` `{ "expiryDate": "2027-01-31" | null }`.
+pub async fn set_expiry(
+    State(state): State<AppState>,
+    user: AuthUser,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<ExpiryBody>,
+) -> AppResult<Json<Value>> {
+    let env = manageable(&state, &user, &id).await?;
+    if body.expiry_date.is_some() && !is_contract(&env.doc_type) {
+        return Err(AppError::bad(
+            "Chỉ hợp đồng và phụ lục có ngày hết hiệu lực",
+        ));
+    }
+    if let (Some(a), Some(b)) = (env.effective_date, body.expiry_date) {
+        if b < a {
+            return Err(AppError::bad("Ngày hết hiệu lực phải sau ngày có hiệu lực"));
+        }
+    }
+    if body.expiry_date != env.expiry_date {
+        // A new date starts the 30/7-day reminders over.
+        sqlx::query("UPDATE envelopes SET expiry_date = $2, expiry_notice_stage = NULL, updated_at = NOW() WHERE id = $1")
+            .bind(&env.id)
+            .bind(body.expiry_date)
+            .execute(&state.db)
+            .await?;
+        event(
+            &state,
+            &env.id,
+            None,
+            "expiry_changed",
+            json!({ "from": env.expiry_date.map(|d| d.to_string()), "to": body.expiry_date.map(|d| d.to_string()) }),
+            Some(&headers),
+        )
+        .await;
+    }
+    let env = load_env(&state, &id).await?;
+    Ok(Json(detail_json(&state, &env).await?))
+}
+
+fn reminder_token(state: &AppState, purpose: &str, env: &EnvRow) -> String {
+    let exp = (Utc::now() + Duration::days(REMINDER_LINK_DAYS)).timestamp();
+    reminder_link_token(&state.cfg.jwt_secret, purpose, &env.id, &env.user_id, exp)
+}
+
+/// A fresh single-use "Tắt nhắc" link (each call has its own nonce).
+fn mute_url(state: &AppState, env: &EnvRow) -> String {
+    format!(
+        "{}/tat-nhac?t={}",
+        state.cfg.api_base(),
+        reminder_token(state, "mute", env)
+    )
+}
+
+/// Checks a reminder link and spends it. Errors are (HTTP status, message).
+async fn use_reminder_link(
+    state: &AppState,
+    purpose: &str,
+    token: Option<&str>,
+) -> Result<EnvRow, (StatusCode, &'static str)> {
+    const INVALID: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "Liên kết không hợp lệ");
+    let token = token.unwrap_or_default();
+    let link = reminder_link_check(
+        &state.cfg.jwt_secret,
+        purpose,
+        token,
+        Utc::now().timestamp(),
+    )
+    .map_err(|e| match e {
+        ReminderLinkError::Invalid => INVALID,
+        ReminderLinkError::Expired => (StatusCode::GONE, "Liên kết đã hết hạn"),
+    })?;
+    let env = load_env(state, &link.env_id).await.map_err(|_| INVALID)?;
+    // Bound to the recipient: the owner the email went to.
+    if env.user_id != link.user_id {
+        return Err(INVALID);
+    }
+    let fresh =
+        sqlx::query("INSERT INTO reminder_link_uses (nonce) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(&link.nonce)
+            .execute(&state.db)
+            .await
+            .map_err(|_| {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Hệ thống đang bận, thử lại sau",
+                )
+            })?
+            .rows_affected();
+    if fresh == 0 {
+        return Err((StatusCode::GONE, "Liên kết đã được dùng"));
+    }
+    Ok(env)
+}
+
+fn reminder_page(status: StatusCode, heading: &str, body: &str) -> Response {
+    let html = format!(
+        r#"<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{h} · PDFSign</title></head>
+<body style="margin:0;background:#f1f5f9;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a">
+<main style="max-width:440px;margin:12vh auto 0;padding:0 16px"><div style="background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px">
+<h1 style="margin:0 0 10px;font-size:22px">{h}</h1>{body}
+</div><p style="margin:16px 4px;font-size:13px"><a href="/" style="color:#64748b">PDFSign</a></p></main></body></html>"#,
+        h = crate::mail::esc(heading),
+    );
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        html,
+    )
+        .into_response()
+}
+
+fn doc_line(env: &EnvRow) -> String {
+    format!(
+        r#"<p style="margin:0 0 18px;color:#334155">{}</p>"#,
+        crate::mail::esc(&doc_label(env))
+    )
+}
+
+#[derive(Deserialize)]
+pub struct LinkQuery {
+    pub t: Option<String>,
+}
+
+async fn mute_by_link(state: &AppState, token: Option<&str>) -> Response {
+    let env = match use_reminder_link(state, "mute", token).await {
+        Ok(e) => e,
+        Err((code, msg)) => return reminder_page(code, msg, ""),
+    };
+    if let Err(e) = set_muted(state, &env, true, "email", None).await {
+        tracing::error!(error = %e.message, "mute by link failed");
+        return reminder_page(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Hệ thống đang bận, thử lại sau",
+            "",
+        );
+    }
+    let again = reminder_token(state, "unmute", &env);
+    reminder_page(
+        StatusCode::OK,
+        "Đã tắt nhắc",
+        &format!(
+            r#"{}<form method="post" action="/tat-nhac/bat-lai"><input type="hidden" name="t" value="{}"><button type="submit" style="font:inherit;font-weight:600;background:#e11d48;color:#fff;border:0;border-radius:10px;padding:10px 18px;cursor:pointer">Bật lại</button></form>"#,
+            doc_line(&env),
+            crate::mail::esc(&again)
+        ),
+    )
+}
+
+/// `GET /tat-nhac?t=` — the "Tắt nhắc cho hợp đồng này" link: mutes at once, no sign-in.
+pub async fn mute_link(State(state): State<AppState>, Query(q): Query<LinkQuery>) -> Response {
+    mute_by_link(&state, q.t.as_deref()).await
+}
+
+/// `POST /tat-nhac?t=` — RFC 8058 one-click unsubscribe (List-Unsubscribe-Post).
+pub async fn mute_link_post(State(state): State<AppState>, Query(q): Query<LinkQuery>) -> Response {
+    mute_by_link(&state, q.t.as_deref()).await
+}
+
+#[derive(Deserialize)]
+pub struct UnmuteForm {
+    pub t: Option<String>,
+}
+
+/// `POST /tat-nhac/bat-lai` — the "Bật lại" button on the result page.
+pub async fn unmute_link(State(state): State<AppState>, Form(f): Form<UnmuteForm>) -> Response {
+    let env = match use_reminder_link(&state, "unmute", f.t.as_deref()).await {
+        Ok(e) => e,
+        Err((code, msg)) => return reminder_page(code, msg, ""),
+    };
+    if let Err(e) = set_muted(&state, &env, false, "email", None).await {
+        tracing::error!(error = %e.message, "unmute by link failed");
+        return reminder_page(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Hệ thống đang bận, thử lại sau",
+            "",
+        );
+    }
+    reminder_page(StatusCode::OK, "Đã bật lại nhắc", &doc_line(&env))
 }

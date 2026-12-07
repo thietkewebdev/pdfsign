@@ -42,6 +42,7 @@ Khóa không đổi được mật khẩu, gói cước hay cài đặt tài kho
 
 3. Theo dõi: `GET /envelopes/{id}`, danh sách `GET /envelopes?limit=50&offset=0&status=&type=&q=`.
 4. Tải bản đã ký: `GET /envelopes/{id}/file?download=1` (thêm `doc=1` cho file thứ hai), hoặc `GET /envelopes/{id}/zip`.
+5. Nhắc hết hiệu lực: `PATCH /envelopes/{id}/reminder` `{"muted": true}` để tắt, `false` để bật lại. Đổi hoặc xóa ngày hết hiệu lực: `PATCH /envelopes/{id}/expiry` `{"expiryDate": "2027-01-31"}` hoặc `null`.
 
 ## Webhook
 

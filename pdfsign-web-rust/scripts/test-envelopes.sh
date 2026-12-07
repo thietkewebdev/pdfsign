@@ -35,7 +35,7 @@ for i in $(seq 1 30); do grep -q "mocks up" "$MOCK_DIR/mock.log" 2>/dev/null && 
 
 export SCRIPTS_DIR="$(cd "$(dirname "$0")" && pwd)"
 python3 - <<'PY'
-import base64, datetime, http.cookiejar, tempfile, io, json, os, re, subprocess, time, urllib.request, urllib.error, uuid
+import base64, datetime, http.cookiejar, tempfile, io, json, os, re, subprocess, time, urllib.parse, urllib.request, urllib.error, uuid
 
 APP = os.environ["APP_URL"]; BASE = APP + "/api/v1"
 PDF = open(os.environ["SAMPLE"], "rb").read()
@@ -261,11 +261,68 @@ ok(Client().call("GET", f"/envelopes/{env_id}")[0] == 401 and anon.call("GET", f
 for q, n in [("?type=hop_dong", 1), ("?type=bb_nghiem_thu", 0), ("?status=expiring", 1), ("?q=B%C3%ACnh%20Minh", 1), ("?q=khong-co", 0)]:
     s, lst = sender.call("GET", "/envelopes" + q)
     ok(s == 200 and len(lst["envelopes"]) == n, f"register filter {q} → {n}")
+# Expiry reminders off/on for one document.
+def raw(method, path, data=None, ctype=None):
+    req = urllib.request.Request(APP + path, data=data, method=method, headers={"Content-Type": ctype} if ctype else {})
+    try:
+        r = urllib.request.urlopen(req); return r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+ok(anon.call("PATCH", f"/envelopes/{env_id}/reminder", {"muted": True})[0] == 401, "reminder switch needs sign-in")
+stranger = Client(); stranger.call("POST", "/auth/register", {"email": f"stranger-{tag}@example.com", "password": "stranger-pass-123"})
+ok(stranger.call("PATCH", f"/envelopes/{env_id}/reminder", {"muted": True})[0] == 404, "another account cannot switch reminders")
+s, d = sender.call("PATCH", f"/envelopes/{env_id}/reminder", {"muted": True})
+ok(s == 200 and d["reminderMuted"] is True, "owner mutes the expiry reminder")
+s, lst = sender.call("GET", "/envelopes?status=expiring")
+ok(len(lst["envelopes"]) == 1 and lst["envelopes"][0]["reminderMuted"] is True, "muted document stays in Sắp hết hiệu lực")
 s, m = adm.call("POST", "/admin/maintenance/run")
 ok(s == 200, "maintenance runs")
-ok(len(mails(sender_email, "contract_expiring")) == 1, "expiry notice 30 days ahead")
+ok(not mails(sender_email, "contract_expiring", timeout=3), "job skips a muted document")
+s, d = sender.call("PATCH", f"/envelopes/{env_id}/reminder", {"muted": False})
+ok(s == 200 and d["reminderMuted"] is False, "owner turns the reminder back on")
+adm.call("POST", "/admin/maintenance/run")
+got = mails(sender_email, "contract_expiring")
+ok(len(got) == 1, "expiry notice 30 days ahead")
+rm = got[0]
+ok(rm["subject"] == "Hợp đồng sắp hết hiệu lực", "reminder subject")
+exp_vn = datetime.date.fromisoformat(expiry).strftime("%d/%m/%Y")
+ok(f"Hiệu lực đến {exp_vn}" in rm["html"] and "Chào Công ty An Phát," in rm["html"], "reminder states the end date and greets by full name")
+hdr = rm.get("headers") or {}
+ok(hdr.get("List-Unsubscribe-Post") == "List-Unsubscribe=One-Click" and "/tat-nhac?t=" in hdr.get("List-Unsubscribe", ""), "List-Unsubscribe headers")
+mute_path = "/tat-nhac?t=" + re.search(r"/tat-nhac\?t=([A-Za-z0-9_.]+)", rm["text"]).group(1)
+head_path = "/tat-nhac?t=" + re.search(r"/tat-nhac\?t=([A-Za-z0-9_.]+)", hdr["List-Unsubscribe"]).group(1)
+ok(mute_path != head_path, "body link and header link are separate single-use links")
+# Wrong token: tampered MAC, other document.
+s, _ = raw("GET", mute_path[:-1] + ("0" if mute_path[-1] != "0" else "1"))
+ok(s == 400, f"tampered mute link refused ({s})")
+s, _ = raw("GET", "/tat-nhac?t=" + mute_path.split("=", 1)[1].replace(env_id, "env_0000000000000000", 1))
+ok(s == 400, f"mute link for another document refused ({s})")
+s, page = raw("GET", mute_path)
+ok(s == 200 and "Đã tắt nhắc" in page and "Bật lại" in page, "mute link works without signing in")
+ok(sender.call("GET", f"/envelopes/{env_id}")[1]["reminderMuted"] is True, "document muted by the email link")
+s, page2 = raw("GET", mute_path)
+ok(s == 410 and "đã được dùng" in page2, f"mute link cannot be used twice ({s})")
+s, _ = raw("POST", head_path, b"List-Unsubscribe=One-Click", "application/x-www-form-urlencoded")
+ok(s == 200, "one-click unsubscribe (POST) accepted")
+again = re.search(r'name="t" value="([A-Za-z0-9_.]+)"', page).group(1)
+s, p3 = raw("POST", "/tat-nhac/bat-lai", urllib.parse.urlencode({"t": again}).encode(), "application/x-www-form-urlencoded")
+ok(s == 200 and "Đã bật lại nhắc" in p3, "Bật lại turns reminders back on")
+ok(sender.call("GET", f"/envelopes/{env_id}")[1]["reminderMuted"] is False, "document reminded again")
+s, _ = raw("POST", "/tat-nhac/bat-lai", urllib.parse.urlencode({"t": again}).encode(), "application/x-www-form-urlencoded")
+ok(s == 410, "Bật lại link is single use too")
+s, _ = raw("POST", "/tat-nhac/bat-lai", urllib.parse.urlencode({"t": mute_path.split("=", 1)[1]}).encode(), "application/x-www-form-urlencoded")
+ok(s == 400, "a mute link cannot be used to switch reminders on")
 adm.call("POST", "/admin/maintenance/run")
 ok(not mails(sender_email, "contract_expiring", n=2, timeout=2), "notice not repeated")
+# No end date, no reminder; a new date starts the reminders over.
+s, d = sender.call("PATCH", f"/envelopes/{env_id}/expiry", {"expiryDate": None})
+ok(s == 200 and d["expiryDate"] is None, "owner clears the end date")
+adm.call("POST", "/admin/maintenance/run")
+ok(not mails(sender_email, "contract_expiring", n=2, timeout=2), "no reminder without an end date")
+s, d = sender.call("PATCH", f"/envelopes/{env_id}/expiry", {"expiryDate": expiry})
+ok(s == 200 and d["expiryDate"] == expiry, "owner sets the end date again")
+adm.call("POST", "/admin/maintenance/run")
+ok(len(mails(sender_email, "contract_expiring", n=2)) == 2, "a new end date starts reminders over")
 
 # Free plan: one document a month, no logo.
 s, up2 = sender.multipart("/documents", {"title": "second.pdf", "file": PDF})

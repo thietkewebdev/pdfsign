@@ -86,6 +86,8 @@ jobs:
         run: |
           cargo build --release -p pdfsign-web --manifest-path pdfsign-web-rust/Cargo.toml
           cargo build -p pdfsign-cli --manifest-path pdfsign-signer-rust/Cargo.toml
+      - name: Unit tests
+        run: cargo test -p pdfsign-web --manifest-path pdfsign-web-rust/Cargo.toml
       - name: Start server
         working-directory: pdfsign-web-rust
         run: |

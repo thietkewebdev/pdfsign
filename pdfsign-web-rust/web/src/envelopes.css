@@ -297,6 +297,28 @@
 .env-exp { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .env-exp.is-soon { color: var(--warn); font-weight: 600; }
 .env-exp.is-past { color: var(--bad); }
+.env-exp.is-muted { color: var(--muted); font-weight: 500; }
+.env-exp-row { display: inline-flex; align-items: center; gap: 4px; }
+.env-bell {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--warn); cursor: pointer;
+}
+.env-bell:hover { background: var(--color-paper-2); }
+.env-bell.is-off { color: var(--muted); }
+.env-exp-edit { display: inline-flex; align-items: center; gap: 8px; }
+.env-exp-edit .input { width: auto; padding: 4px 8px; font-size: 13px; }
+.env-switch { display: flex; align-items: center; gap: 10px; font-size: 13.5px; cursor: pointer; }
+.env-switch input {
+  appearance: none; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 999px;
+  background: var(--line); position: relative; cursor: pointer; transition: background 0.15s;
+}
+.env-switch input::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25); transition: transform 0.15s;
+}
+.env-switch input:checked { background: var(--brand, #e11d48); }
+.env-switch input:checked::after { transform: translateX(14px); }
+.env-switch input:focus-visible { outline: 2px solid var(--brand, #e11d48); outline-offset: 2px; }
 
 .env-side { display: grid; gap: 14px; align-content: start; }
 .env-side .env-timeline { position: static; }

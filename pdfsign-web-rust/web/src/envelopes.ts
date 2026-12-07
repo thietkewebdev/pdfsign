@@ -104,6 +104,8 @@ export type Envelope = {
   related?: EnvBrief[];
   verifyCode?: string | null;
   verifyUrl?: string | null;
+  /** Expiry reminders switched off for this document. */
+  reminderMuted?: boolean;
 };
 
 /** One colour per signer, in order (boxes, chips, timeline). */

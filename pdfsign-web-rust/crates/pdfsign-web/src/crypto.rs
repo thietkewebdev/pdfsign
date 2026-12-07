@@ -232,6 +232,73 @@ pub fn envelope_link_ok(secret: &str, signer_id: &str, nonce: &str, mac: &str) -
     ct_eq_hex(&envelope_link_mac(secret, signer_id, nonce), mac)
 }
 
+/// Links in contract expiry reminders: `purpose` is "mute" (Tắt nhắc) or "unmute" (Bật lại).
+/// Token `{env_id}.{user_id}.{exp_unix}.{nonce}.{mac}`: bound to one document and the
+/// recipient (its owner); single use is enforced by recording the nonce when used.
+pub const REMINDER_LINK_DAYS: i64 = 60;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReminderLink {
+    pub env_id: String,
+    pub user_id: String,
+    pub nonce: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReminderLinkError {
+    Invalid,
+    Expired,
+}
+
+pub fn reminder_link_token(
+    secret: &str,
+    purpose: &str,
+    env_id: &str,
+    user_id: &str,
+    exp: i64,
+) -> String {
+    let mut buf = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut buf);
+    let nonce = hex::encode(buf);
+    let e = exp.to_string();
+    let mac = &hmac_hex(
+        secret,
+        &["reminder-link", purpose, env_id, user_id, &e, &nonce],
+    )[..32];
+    format!("{env_id}.{user_id}.{e}.{nonce}.{mac}")
+}
+
+pub fn reminder_link_check(
+    secret: &str,
+    purpose: &str,
+    token: &str,
+    now: i64,
+) -> Result<ReminderLink, ReminderLinkError> {
+    let parts: Vec<&str> = token.trim().split('.').collect();
+    let [env_id, user_id, e, nonce, mac] = parts[..] else {
+        return Err(ReminderLinkError::Invalid);
+    };
+    if env_id.is_empty() || user_id.is_empty() || nonce.len() != 24 || mac.len() != 32 {
+        return Err(ReminderLinkError::Invalid);
+    }
+    let exp: i64 = e.parse().map_err(|_| ReminderLinkError::Invalid)?;
+    let want = &hmac_hex(
+        secret,
+        &["reminder-link", purpose, env_id, user_id, e, nonce],
+    )[..32];
+    if !ct_eq_hex(want, mac) {
+        return Err(ReminderLinkError::Invalid);
+    }
+    if now > exp {
+        return Err(ReminderLinkError::Expired);
+    }
+    Ok(ReminderLink {
+        env_id: env_id.into(),
+        user_id: user_id.into(),
+        nonce: nonce.into(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,5 +317,75 @@ mod tests {
             9_999_999_999,
             &sk
         ));
+    }
+
+    #[test]
+    fn reminder_link_ok_wrong_expired() {
+        let s = "test-secret-at-least-32-bytes-long!!";
+        let now = 1_800_000_000;
+        let t = reminder_link_token(s, "mute", "env_a1", "usr_b2", now + 60 * 86400);
+        let ok = reminder_link_check(s, "mute", &t, now).unwrap();
+        assert_eq!(
+            (ok.env_id.as_str(), ok.user_id.as_str()),
+            ("env_a1", "usr_b2")
+        );
+        // Two links for the same document never share a nonce (each is single use).
+        let t2 = reminder_link_token(s, "mute", "env_a1", "usr_b2", now + 60 * 86400);
+        assert_ne!(
+            reminder_link_check(s, "mute", &t2, now).unwrap().nonce,
+            ok.nonce
+        );
+        // Wrong: other secret, other purpose, other document or recipient, tampered, garbage.
+        assert_eq!(
+            reminder_link_check("another-secret-32-bytes-long!!!!!!", "mute", &t, now),
+            Err(ReminderLinkError::Invalid)
+        );
+        assert_eq!(
+            reminder_link_check(s, "unmute", &t, now),
+            Err(ReminderLinkError::Invalid)
+        );
+        assert_eq!(
+            reminder_link_check(s, "mute", &t.replacen("env_a1", "env_a2", 1), now),
+            Err(ReminderLinkError::Invalid)
+        );
+        assert_eq!(
+            reminder_link_check(s, "mute", &t.replacen("usr_b2", "usr_b3", 1), now),
+            Err(ReminderLinkError::Invalid)
+        );
+        let mut bad = t.clone();
+        let last = bad.pop().unwrap();
+        bad.push(if last == '0' { '1' } else { '0' });
+        assert_eq!(
+            reminder_link_check(s, "mute", &bad, now),
+            Err(ReminderLinkError::Invalid)
+        );
+        assert_eq!(
+            reminder_link_check(s, "mute", "", now),
+            Err(ReminderLinkError::Invalid)
+        );
+        assert_eq!(
+            reminder_link_check(s, "mute", "a.b.c.d.e.f", now),
+            Err(ReminderLinkError::Invalid)
+        );
+        // A later expiry cannot be forged: the expiry is inside the MAC.
+        let parts: Vec<&str> = t.split('.').collect();
+        let longer = format!(
+            "{}.{}.{}.{}.{}",
+            parts[0],
+            parts[1],
+            now + 999 * 86400,
+            parts[3],
+            parts[4]
+        );
+        assert_eq!(
+            reminder_link_check(s, "mute", &longer, now),
+            Err(ReminderLinkError::Invalid)
+        );
+        // Expired after 60 days.
+        assert_eq!(
+            reminder_link_check(s, "mute", &t, now + 60 * 86400 + 1),
+            Err(ReminderLinkError::Expired)
+        );
+        assert!(reminder_link_check(s, "mute", &t, now + 60 * 86400).is_ok());
     }
 }

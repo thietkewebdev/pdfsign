@@ -19,6 +19,8 @@ pub struct Email {
     pub tag: &'static str,
     /// Same key = DigiMail sends once (safe retries).
     pub idempotency_key: Option<String>,
+    /// Extra message headers (List-Unsubscribe on reminders).
+    pub headers: Vec<(&'static str, String)>,
 }
 
 /// Send now; returns DigiMail's message id. `Ok(None)` when email is not configured.
@@ -28,7 +30,7 @@ pub async fn send(cfg: &Config, email: Email) -> Result<Option<String>, String> 
         return Ok(None);
     };
     let url = format!("{}/v1/emails", cfg.digimail_api_url);
-    let body = json!({
+    let mut body = json!({
         "from": cfg.mail_from,
         "from_name": cfg.mail_from_name,
         "to": email.to,
@@ -38,8 +40,16 @@ pub async fn send(cfg: &Config, email: Email) -> Result<Option<String>, String> 
         "text": email.text,
         "stream": "transactional",
         "tags": { "app": "pdfsign", "type": email.tag },
-    })
-    .to_string();
+    });
+    if !email.headers.is_empty() {
+        let h: serde_json::Map<String, Value> = email
+            .headers
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), Value::String(v.clone())))
+            .collect();
+        body["headers"] = Value::Object(h);
+    }
+    let body = body.to_string();
     let idem = email.idempotency_key.clone();
     let to = email.to.clone();
     let tag = email.tag;
@@ -135,6 +145,19 @@ fn layout(
     btn: Option<Btn>,
     footnote: &str,
 ) -> String {
+    layout_with(cfg, preheader, heading, body, btn, "", footnote)
+}
+
+/// `after`: trusted HTML placed under the button, inside the card.
+fn layout_with(
+    cfg: &Config,
+    preheader: &str,
+    heading: &str,
+    body: &str,
+    btn: Option<Btn>,
+    after: &str,
+    footnote: &str,
+) -> String {
     let base = cfg.public_url.trim_end_matches('/');
     let button = btn
         .map(|b| {
@@ -154,7 +177,7 @@ fn layout(
   <div style="background:#ffffff;border-radius:16px;padding:32px 28px;border:1px solid #e2e8f0">
     <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3">{title}</h1>
     <div style="font-size:15px;line-height:1.65;color:#334155">{body}</div>
-    {button}
+    {button}{after}
   </div>
   <p style="margin:20px 4px 0;font-size:12px;line-height:1.6;color:#64748b">{foot}<br>PDFSign, ký số PDF online bằng USB Token. <a href="{base}" style="color:#64748b">pdfsign.vn</a>. Hỗ trợ: info@pdfsign.vn, Zalo 0984.056.777.</p>
 </div></body></html>"#,
@@ -163,6 +186,7 @@ fn layout(
         base = esc(base),
         body = body,
         button = button,
+        after = after,
         foot = esc(footnote),
     )
 }
@@ -210,6 +234,7 @@ pub fn welcome(cfg: &Config, to: &str, name: Option<&str>, verify: Option<&str>)
         text,
         tag: "welcome",
         idempotency_key: None,
+        headers: Vec::new(),
     }
 }
 
@@ -281,6 +306,7 @@ pub fn password_reset(
         text,
         tag: "password_reset",
         idempotency_key: None,
+        headers: Vec::new(),
     }
 }
 
@@ -317,6 +343,7 @@ pub fn payment_confirmed(
         text,
         tag: "payment_confirmed",
         idempotency_key: Some(format!("pdfsign-payment-{payment_id}")),
+        headers: Vec::new(),
     }
 }
 
@@ -354,6 +381,7 @@ pub fn plan_expiring(
         text,
         tag: "plan_expiring",
         idempotency_key: Some(format!("pdfsign-expiring-{key}")),
+        headers: Vec::new(),
     }
 }
 
@@ -384,6 +412,7 @@ pub fn plan_ended(cfg: &Config, to: &str, name: Option<&str>, delete_on: &str, k
         text,
         tag: "plan_ended",
         idempotency_key: Some(format!("pdfsign-plan-ended-{key}")),
+        headers: Vec::new(),
     }
 }
 
@@ -420,6 +449,7 @@ pub fn files_deleting_soon(
         text,
         tag: "files_deleting",
         idempotency_key: Some(format!("pdfsign-files-deleting-{key}")),
+        headers: Vec::new(),
     }
 }
 
@@ -454,6 +484,7 @@ fn simple(
         text,
         tag,
         idempotency_key: idem,
+        headers: Vec::new(),
     }
 }
 
@@ -688,41 +719,75 @@ pub fn envelope_stopped(
     )
 }
 
+/// "Chào Nguyễn Văn An," with the full name, otherwise "Chào anh/chị," (plain text).
+fn greeting_full(name: Option<&str>) -> String {
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => format!("Chào {n},"),
+        None => "Chào anh/chị,".into(),
+    }
+}
+
+/// Contract expiry reminder to the document's owner. `mute_link` is the one-click
+/// "Tắt nhắc" link in the body; `unsubscribe` (another single-use link) goes in the
+/// List-Unsubscribe header for one-click unsubscribe in Gmail/Outlook.
 #[allow(clippy::too_many_arguments)]
 pub fn contract_expiring(
     cfg: &Config,
     to: &str,
-    name: &str,
+    full_name: Option<&str>,
     title: &str,
     expiry: &str,
     days: i64,
     link: &str,
+    mute_link: &str,
+    unsubscribe: &str,
     key: &str,
 ) -> Email {
-    let when = if days <= 0 {
+    let left = if days <= 0 {
         "hôm nay".to_string()
     } else {
-        format!("sau {days} ngày nữa ({expiry})")
+        format!("còn {days} ngày")
     };
     let body = format!(
-        "<p>{}</p><p>Hợp đồng <b>{}</b> sẽ hết hạn {}. Nếu cần gia hạn, bạn có thể gửi phụ lục hợp đồng và gắn vào hợp đồng này để giữ cùng bộ hồ sơ.</p>",
-        hello(Some(name)),
+        "<p>{}</p><p>Hợp đồng <b>{}</b> sắp hết hiệu lực.</p><p><b>Hiệu lực đến {}</b> ({}).</p>",
+        esc(&greeting_full(full_name)),
         esc(title),
-        esc(&when)
+        esc(expiry),
+        esc(&left)
     );
-    let text = format!("Hợp đồng \"{title}\" sẽ hết hạn {when}. Xem: {link}");
-    simple(
+    let after = format!(
+        r#"<p style="margin:16px 0 0;font-size:13px"><a href="{}" style="color:#64748b">Tắt nhắc cho hợp đồng này</a></p>"#,
+        esc(mute_link)
+    );
+    let subject = "Hợp đồng sắp hết hiệu lực".to_string();
+    let html = layout_with(
         cfg,
-        to,
-        format!("Sắp hết hạn: {title}"),
-        "Hợp đồng sắp hết hạn",
-        body,
+        &format!("{title}: hiệu lực đến {expiry}"),
+        &subject,
+        &body,
+        Some(Btn {
+            label: "Xem hợp đồng",
+            url: link,
+        }),
+        &after,
+        "Bạn nhận email này vì đã ghi ngày hết hiệu lực cho hợp đồng trong Sổ văn bản trên PDFSign.",
+    );
+    let name_line = greeting_full(full_name);
+    let text = format!(
+        "{name_line}\n\nHợp đồng \"{title}\" sắp hết hiệu lực.\nHiệu lực đến {expiry} ({left}).\n\nXem hợp đồng: {link}\nTắt nhắc cho hợp đồng này: {mute_link}"
+    );
+    Email {
+        to: to.into(),
+        subject,
+        html,
         text,
-        Some(("Xem hợp đồng", link)),
-        "Bạn nhận email này vì đã ghi ngày hết hạn cho hợp đồng trong Sổ văn bản trên PDFSign.",
-        "contract_expiring",
-        Some(format!("pdfsign-contract-expiry-{key}")),
-    )
+        tag: "contract_expiring",
+        idempotency_key: Some(format!("pdfsign-contract-expiry-{key}")),
+        headers: vec![
+            ("List-Unsubscribe", format!("<{unsubscribe}>")),
+            ("List-Unsubscribe-Post", "List-Unsubscribe=One-Click".into()),
+        ],
+    }
 }
 
 pub fn test_message(cfg: &Config, to: &str) -> Email {
@@ -741,6 +806,7 @@ pub fn test_message(cfg: &Config, to: &str) -> Email {
         text: "Đây là email thử gửi từ trang quản trị PDFSign qua DigiMail. Cấu hình gửi mail đã đúng.".into(),
         tag: "test",
         idempotency_key: None,
+        headers: Vec::new(),
     }
 }
 
@@ -778,6 +844,52 @@ mod tests {
     fn escapes_names() {
         assert_eq!(hello(Some("<b>x</b>")), "Chào &lt;b&gt;x&lt;/b&gt;,");
         assert_eq!(hello(Some("  ")), "Chào bạn,");
+    }
+
+    #[test]
+    fn expiry_reminder_wording() {
+        std::env::set_var("PDFSIGN_ALLOW_INSECURE_DEV", "1");
+        let cfg = Config::from_env();
+        let m = contract_expiring(
+            &cfg,
+            "a@x.vn",
+            Some("Nguyễn Văn An"),
+            "HĐ dịch vụ",
+            "31/12/2026",
+            7,
+            "https://x/v",
+            "https://x/tat-nhac?t=1",
+            "https://x/tat-nhac?t=2",
+            "k",
+        );
+        assert_eq!(m.subject, "Hợp đồng sắp hết hiệu lực");
+        assert!(
+            m.html.contains("Chào Nguyễn Văn An,") && m.html.contains("Hiệu lực đến 31/12/2026")
+        );
+        assert!(
+            m.html.contains("Tắt nhắc cho hợp đồng này")
+                && m.text.contains("https://x/tat-nhac?t=1")
+        );
+        assert!(m
+            .headers
+            .contains(&("List-Unsubscribe", "<https://x/tat-nhac?t=2>".to_string())));
+        assert!(m.headers.contains(&(
+            "List-Unsubscribe-Post",
+            "List-Unsubscribe=One-Click".to_string()
+        )));
+        let m = contract_expiring(
+            &cfg,
+            "a@x.vn",
+            Some("  "),
+            "HĐ",
+            "31/12/2026",
+            7,
+            "l",
+            "m",
+            "u",
+            "k",
+        );
+        assert!(m.html.contains("Chào anh/chị,") && m.text.starts_with("Chào anh/chị,"));
     }
 
     #[test]

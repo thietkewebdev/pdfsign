@@ -111,6 +111,7 @@ pub fn app(state: AppState) -> axum::Router {
         Method::GET,
         Method::POST,
         Method::PUT,
+        Method::PATCH,
         Method::DELETE,
         Method::OPTIONS,
     ];

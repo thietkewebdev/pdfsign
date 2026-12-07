@@ -539,13 +539,13 @@ export default function EnvelopeNewPage({ user }: { user: User }) {
             </div>
             {contract && (
               <div className="env-field">
-                <label htmlFor="env-exp">Ngày hết hạn</label>
+                <label htmlFor="env-exp">Hiệu lực đến</label>
                 <input id="env-exp" type="date" className="input" value={expiry} min={effective || undefined} onChange={(e) => setExpiry(e.target.value)} />
                 <span className="tiny">PDFSign nhắc bạn trước 30 ngày và 7 ngày.</span>
               </div>
             )}
           </div>
-          {contract && effective && expiry && expiry < effective && <p className="env-err">Ngày hết hạn phải sau ngày hiệu lực.</p>}
+          {contract && effective && expiry && expiry < effective && <p className="env-err">Ngày hết hiệu lực phải sau ngày có hiệu lực.</p>}
           {docType !== "hop_dong" && (
             <div className="env-field">
               <label htmlFor="env-parent">Thuộc hợp đồng (bộ hồ sơ)</label>

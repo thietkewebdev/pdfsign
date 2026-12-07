@@ -28,7 +28,7 @@ const TABS = [
   { id: "all", label: "Tất cả" },
   { id: "in_progress", label: "Đang chờ ký" },
   { id: "completed", label: "Đã ký xong" },
-  { id: "expiring", label: "Sắp hết hạn" },
+  { id: "expiring", label: "Sắp hết hiệu lực" },
   { id: "other", label: "Từ chối, hủy, hết hạn ký" },
 ] as const;
 
@@ -43,7 +43,7 @@ function csvCell(v: unknown): string {
 }
 
 function exportCsv(list: Envelope[]) {
-  const head = ["Số", "Loại", "Tên văn bản", "Đối tác", "Giá trị (đ)", "Ngày hiệu lực", "Ngày hết hạn", "Trạng thái", "Người ký", "Ngày gửi", "Ngày ký xong", "Mã xác minh"];
+  const head = ["Số", "Loại", "Tên văn bản", "Đối tác", "Giá trị (đ)", "Ngày hiệu lực", "Hiệu lực đến", "Trạng thái", "Người ký", "Ngày gửi", "Ngày ký xong", "Mã xác minh"];
   const rows = list.map((e) => [
     e.docNumber,
     e.docTypeLabel,
@@ -104,6 +104,16 @@ function Register() {
       .catch((e) => setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, type, query]);
+
+  async function toggleMute(env: Envelope, muted: boolean) {
+    try {
+      await api(`/envelopes/${env.id}/reminder`, { method: "PATCH", body: JSON.stringify({ muted }) });
+      setData((d) => (d ? { ...d, envelopes: d.envelopes.map((x) => (x.id === env.id ? { ...x, reminderMuted: muted } : x)) } : d));
+      toast.push(muted ? "Đã tắt nhắc" : "Đã bật nhắc", "ok");
+    } catch (e) {
+      toast.push(e instanceof Error ? e.message : "Lỗi", "err");
+    }
+  }
 
   async function loadMore() {
     if (!data) return;
@@ -214,7 +224,7 @@ function Register() {
             ) : list.length === 0 ? (
               <p className="muted env-none">Không có văn bản nào khớp.</p>
             ) : (
-              list.map((e) => <EnvelopeRow key={e.id} env={e} />)
+              list.map((e) => <EnvelopeRow key={e.id} env={e} onMute={(muted) => void toggleMute(e, muted)} />)
             )}
           </div>
           {data && list.length > 0 && (
@@ -235,15 +245,38 @@ function Register() {
   );
 }
 
-function ExpiryTag({ date, onlyNear }: { date?: string | null; onlyNear?: boolean }) {
+function ExpiryTag({ date, onlyNear, muted }: { date?: string | null; onlyNear?: boolean; muted?: boolean }) {
   const d = daysUntil(date);
   if (d == null) return null;
-  if (d < 0) return <span className="env-exp is-past">{onlyNear ? "Đã hết hạn" : `Hết hạn ${vnDate(date)}`}</span>;
-  if (d <= 30) return <span className="env-exp is-soon">Còn {d} ngày</span>;
-  return onlyNear ? null : <span className="env-exp">Hết hạn {vnDate(date)}</span>;
+  if (d < 0) return <span className="env-exp is-past">{onlyNear ? "Đã hết hiệu lực" : `Hết hiệu lực ${vnDate(date)}`}</span>;
+  if (d <= 30) return <span className={`env-exp ${muted ? "is-muted" : "is-soon"}`}>Còn {d} ngày</span>;
+  return onlyNear ? null : <span className="env-exp">Hiệu lực đến {vnDate(date)}</span>;
 }
 
-function EnvelopeRow({ env }: { env: Envelope }) {
+/** Small bell on a "Còn N ngày" row: switches the expiry reminder off/on. */
+function MuteBell({ muted, onToggle }: { muted: boolean; onToggle: () => void }) {
+  const label = muted ? "Bật nhắc" : "Tắt nhắc";
+  return (
+    <button
+      type="button"
+      className={`env-bell${muted ? " is-off" : ""}`}
+      aria-label={label}
+      aria-pressed={muted}
+      title={label}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onToggle();
+      }}
+    >
+      <Icon name={muted ? "bellOff" : "bell"} size={14} />
+    </button>
+  );
+}
+
+function EnvelopeRow({ env, onMute }: { env: Envelope; onMute: (muted: boolean) => void }) {
+  const left = daysUntil(env.expiryDate);
+  const near = env.status === "completed" && left != null && left >= 0 && left <= 30;
   const st = ENV_STATUS[env.status];
   const waitingOn = env.status === "in_progress" ? env.signers.find((s) => s.status === "pending") : null;
   return (
@@ -262,7 +295,15 @@ function EnvelopeRow({ env }: { env: Envelope }) {
       </div>
       <div className="env-row-side">
         {isContract(env.docType) && env.valueVnd != null && <span className="env-row-val">{vnd(env.valueVnd)}</span>}
-        {env.status === "completed" && <ExpiryTag date={env.expiryDate} />}
+        {env.status === "completed" &&
+          (near ? (
+            <span className="env-exp-row">
+              <ExpiryTag date={env.expiryDate} muted={env.reminderMuted} />
+              <MuteBell muted={!!env.reminderMuted} onToggle={() => onMute(!env.reminderMuted)} />
+            </span>
+          ) : (
+            <ExpiryTag date={env.expiryDate} />
+          ))}
       </div>
       <div className="env-row-signers" aria-label={`${env.signedCount}/${env.signers.length} người đã ký`}>
         {env.signers.map((s) => (
@@ -311,6 +352,8 @@ function EnvelopeDetail({ id }: { id: string }) {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [fileIdx, setFileIdx] = useState(0);
   const [editing, setEditing] = useState<{ id: string; name: string; email: string } | null>(null);
+  const [editExpiry, setEditExpiry] = useState(false);
+  const [expiryDraft, setExpiryDraft] = useState("");
 
   const load = useCallback(() => {
     api<Envelope>(`/envelopes/${id}`)
@@ -355,6 +398,13 @@ function EnvelopeDetail({ id }: { id: string }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveExpiry(date: string | null) {
+    await act(date ? "Đã lưu ngày hiệu lực" : "Đã xóa ngày hiệu lực", () =>
+      api(`/envelopes/${id}/expiry`, { method: "PATCH", body: JSON.stringify({ expiryDate: date }) }),
+    );
+    setEditExpiry(false);
   }
 
   async function copy(text: string, msg: string) {
@@ -451,12 +501,78 @@ function EnvelopeDetail({ id }: { id: string }) {
                   <dd>{vnDate(env.effectiveDate)}</dd>
                 </div>
               )}
-              {env.expiryDate && (
+              {contract && (
                 <div>
-                  <dt>Hết hạn</dt>
+                  <dt>Hiệu lực đến</dt>
                   <dd>
-                    {vnDate(env.expiryDate)} <ExpiryTag date={env.expiryDate} onlyNear />
+                    {editExpiry ? (
+                      <span className="env-exp-edit">
+                        <input
+                          type="date"
+                          className="input"
+                          aria-label="Hiệu lực đến"
+                          value={expiryDraft}
+                          min={env.effectiveDate ?? undefined}
+                          disabled={busy}
+                          onChange={(e) => setExpiryDraft(e.target.value)}
+                        />
+                        <button type="button" className="linkish tiny" disabled={busy || !expiryDraft} onClick={() => void saveExpiry(expiryDraft)}>
+                          Lưu
+                        </button>
+                        <button type="button" className="linkish tiny" onClick={() => setEditExpiry(false)}>
+                          Hủy
+                        </button>
+                      </span>
+                    ) : env.expiryDate ? (
+                      <>
+                        {vnDate(env.expiryDate)} <ExpiryTag date={env.expiryDate} onlyNear muted={env.reminderMuted} />
+                        <button
+                          type="button"
+                          className="linkish tiny"
+                          disabled={busy}
+                          onClick={() => {
+                            setExpiryDraft(env.expiryDate ?? "");
+                            setEditExpiry(true);
+                          }}
+                        >
+                          Sửa
+                        </button>
+                        <button type="button" className="linkish tiny" disabled={busy} onClick={() => void saveExpiry(null)}>
+                          Xóa
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="linkish tiny"
+                        disabled={busy}
+                        onClick={() => {
+                          setExpiryDraft("");
+                          setEditExpiry(true);
+                        }}
+                      >
+                        Thêm ngày
+                      </button>
+                    )}
                   </dd>
+                </div>
+              )}
+              {contract && env.expiryDate && (
+                <div>
+                  <label className="env-switch">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={!env.reminderMuted}
+                      disabled={busy}
+                      onChange={(e) =>
+                        void act(e.target.checked ? "Đã bật nhắc" : "Đã tắt nhắc", () =>
+                          api(`/envelopes/${env.id}/reminder`, { method: "PATCH", body: JSON.stringify({ muted: !e.target.checked }) }),
+                        )
+                      }
+                    />
+                    <span>Nhắc trước khi hết hiệu lực</span>
+                  </label>
                 </div>
               )}
               {env.verifyUrl && (

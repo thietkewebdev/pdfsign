@@ -16,7 +16,7 @@ pub mod uploads;
 pub mod verify;
 
 use crate::state::AppState;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::Router;
 use tower::ServiceBuilder;
 use tower_http::services::ServeDir;
@@ -101,6 +101,11 @@ pub fn router(state: AppState) -> Router {
         .route("/envelopes", get(envelopes::list).post(envelopes::create))
         .route("/envelopes/{env_id}", get(envelopes::detail))
         .route("/envelopes/{env_id}/cancel", post(envelopes::cancel))
+        .route(
+            "/envelopes/{env_id}/reminder",
+            patch(envelopes::set_reminder),
+        )
+        .route("/envelopes/{env_id}/expiry", patch(envelopes::set_expiry))
         .route("/envelopes/{env_id}/remind", post(envelopes::remind))
         .route("/envelopes/{env_id}/audit", get(envelopes::audit))
         .route(
@@ -189,6 +194,11 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/v1", v1)
         .route("/api/health", get(health::health))
         .route("/robots.txt", get(site::robots))
+        .route(
+            "/tat-nhac",
+            get(envelopes::mute_link).post(envelopes::mute_link_post),
+        )
+        .route("/tat-nhac/bat-lai", post(envelopes::unmute_link))
         .nest_service("/downloads", downloads)
         .nest_service("/assets", assets)
         .fallback(get(site::page))
