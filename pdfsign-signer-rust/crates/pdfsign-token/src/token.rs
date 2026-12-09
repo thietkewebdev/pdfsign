@@ -164,6 +164,16 @@ impl Module {
         Ok(session)
     }
 
+    fn open_rw_session(&self, slot_index: usize, pin: &AuthPin) -> Result<Session> {
+        let (slot, _) = self.slot(slot_index)?;
+        let session = self.ctx.open_rw_session(slot)?;
+        match session.login(UserType::User, Some(pin)) {
+            Ok(()) | Err(CkError::Pkcs11(RvError::UserAlreadyLoggedIn, _)) => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(session)
+    }
+
     /// List X.509 certificates. Many tokens expose certs without login; pass a PIN otherwise.
     pub fn list_certs(&self, slot_index: usize, pin: Option<&AuthPin>) -> Result<Vec<TokenCert>> {
         let session = self.open_session(slot_index, pin)?;
@@ -231,8 +241,45 @@ impl Module {
                 cert.summary.valid_from.to_rfc3339(),
             ));
         }
-        let key = find_private_key(&session, &cert)?;
-        let chain = build_chain(&cert, &certs);
+        let found = match find_private_key(&session, &cert) {
+            Ok(k) => Ok((session, k)),
+            // Some drivers only show private keys to a read-write session.
+            Err(first) => match self.open_rw_session(slot_index, pin) {
+                Ok(rw) => find_private_key(&rw, &cert)
+                    .map(|k| (rw, k))
+                    .map_err(|_| first),
+                Err(_) => Err(first),
+            },
+        };
+        let (session, key) = match found {
+            Ok(v) => v,
+            Err(e) => {
+                // The driver hides the private key from PKCS#11 (Vina-CA SmartSign): sign through
+                // the Windows certificate store, where the vendor's token manager registers it.
+                let mut pool: Vec<Vec<u8>> = certs.iter().map(|c| c.der.clone()).collect();
+                pool.extend(crate::syscerts::system_ca_certs());
+                let chain = pdfsign_core::complete_chain(&cert.der, &pool);
+                return match crate::wincert::StoreKey::find(&cert.der, Some(pin.expose_secret())) {
+                    Some(store) => Ok(TokenSigner {
+                        session: None,
+                        key: None,
+                        store: Some(store),
+                        cert,
+                        chain,
+                        mechanism: SignMechanism::RsaPkcsDigestInfo,
+                        context_pin: None,
+                    }),
+                    None => Err(TokenError::new(
+                        e.code,
+                        format!("{} windowsStore=missing", e.detail),
+                    )),
+                };
+            }
+        };
+        // Token CA certs first, then the OS store (where CA drivers install intermediates).
+        let mut pool: Vec<Vec<u8>> = certs.iter().map(|c| c.der.clone()).collect();
+        pool.extend(crate::syscerts::system_ca_certs());
+        let chain = pdfsign_core::complete_chain(&cert.der, &pool);
         // get_mechanism_list() makes cryptoki log every vendor mechanism it does not know;
         // probing the two mechanisms we can use is quieter and sufficient.
         let has = |m: MechanismType| self.ctx.get_mechanism_info(slot, m).is_ok();
@@ -252,8 +299,9 @@ impl Module {
             });
         let context_pin = always_auth.then(|| AuthPin::from(pin.expose_secret().to_string()));
         Ok(TokenSigner {
-            session,
-            key,
+            session: Some(session),
+            key: Some(key),
+            store: None,
             cert,
             chain,
             mechanism,
@@ -328,41 +376,110 @@ fn trim_zeros(v: &[u8]) -> &[u8] {
 /// then the rules of `_private_key_objects_for_cert` / `_find_matching_key` in pades_signer.py
 /// (CKA_ID ignoring trailing NULs, label, only key, same index), but never a key whose modulus
 /// is known to differ: that would produce a signature that does not match the embedded cert.
+/// Private key handles for `cert`. Drivers differ in which searches they answer: some list
+/// keys only for a template that also names CKA_TOKEN, CKA_ID or the label, and a few only
+/// show them in an unfiltered listing.
+fn search_private_keys(session: &Session, cert: &TokenCert) -> Vec<ObjectHandle> {
+    let class = || Attribute::Class(ObjectClass::PRIVATE_KEY);
+    let mut templates: Vec<Vec<Attribute>> = vec![
+        vec![class()],
+        vec![class(), Attribute::Token(true)],
+        vec![class(), Attribute::KeyType(KeyType::RSA)],
+    ];
+    if let Some(id) = cert.id.clone().filter(|v| !v.is_empty()) {
+        templates.push(vec![class(), Attribute::Id(id.clone())]);
+        templates.push(vec![Attribute::Id(id)]);
+    }
+    if !cert.label.is_empty() {
+        templates.push(vec![
+            class(),
+            Attribute::Label(cert.label.as_bytes().to_vec()),
+        ]);
+    }
+    templates.push(Vec::new());
+    for t in &templates {
+        let Ok(found) = session.find_objects(t) else {
+            continue;
+        };
+        let keys: Vec<ObjectHandle> = found
+            .into_iter()
+            .filter(|h| object_class(session, *h) == Some(ObjectClass::PRIVATE_KEY))
+            .collect();
+        if !keys.is_empty() {
+            return keys;
+        }
+    }
+    Vec::new()
+}
+
+fn object_class(session: &Session, h: ObjectHandle) -> Option<ObjectClass> {
+    session
+        .get_attributes(h, &[AttributeType::Class])
+        .ok()?
+        .into_iter()
+        .find_map(|a| match a {
+            Attribute::Class(c) => Some(c),
+            _ => None,
+        })
+}
+
+/// "certificate×2, public key×1": what the token shows this session, for support.
+fn describe_objects(session: &Session) -> String {
+    let Ok(all) = session.find_objects(&[]) else {
+        return "listing refused".into();
+    };
+    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+    for h in all {
+        let name = match object_class(session, h) {
+            Some(c) if c == ObjectClass::CERTIFICATE => "certificate".to_string(),
+            Some(c) if c == ObjectClass::PUBLIC_KEY => "public key".to_string(),
+            Some(c) if c == ObjectClass::PRIVATE_KEY => "private key".to_string(),
+            Some(c) if c == ObjectClass::SECRET_KEY => "secret key".to_string(),
+            Some(c) if c == ObjectClass::DATA => "data".to_string(),
+            Some(c) => format!("{c:?}"),
+            None => "unknown".to_string(),
+        };
+        *counts.entry(name).or_default() += 1;
+    }
+    if counts.is_empty() {
+        return "none".into();
+    }
+    counts
+        .into_iter()
+        .map(|(k, n)| format!("{k}×{n}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn find_private_key(session: &Session, cert: &TokenCert) -> Result<ObjectHandle> {
-    let keys = session.find_objects(&[Attribute::Class(ObjectClass::PRIVATE_KEY)])?;
+    let keys = search_private_keys(session, cert);
     let mut infos = Vec::new();
     for k in keys {
-        let attrs = session.get_attributes(
-            k,
-            &[
-                AttributeType::Id,
-                AttributeType::Label,
-                AttributeType::KeyType,
-            ],
-        )?;
-        let (mut id, mut label, mut kt) = (None, String::new(), None);
-        for a in attrs {
-            match a {
-                Attribute::Id(v) => id = Some(v),
-                Attribute::Label(v) => {
-                    label = String::from_utf8_lossy(&v)
-                        .trim_end_matches('\0')
-                        .to_string()
-                }
-                Attribute::KeyType(t) => kt = Some(t),
-                _ => {}
-            }
-        }
-        let modulus = session
-            .get_attributes(k, &[AttributeType::Modulus])
-            .ok()
-            .and_then(|attrs| {
-                attrs.into_iter().find_map(|a| match a {
-                    Attribute::Modulus(m) => Some(trim_zeros(&m).to_vec()),
-                    _ => None,
-                })
-            })
-            .filter(|m| !m.is_empty());
+        // Read one attribute at a time: some drivers fail the whole call when one is missing.
+        let one = |t: AttributeType| {
+            session
+                .get_attributes(k, &[t])
+                .ok()
+                .and_then(|v| v.into_iter().next())
+        };
+        let id = match one(AttributeType::Id) {
+            Some(Attribute::Id(v)) => Some(v),
+            _ => None,
+        };
+        let label = match one(AttributeType::Label) {
+            Some(Attribute::Label(v)) => String::from_utf8_lossy(&v)
+                .trim_end_matches('\0')
+                .to_string(),
+            _ => String::new(),
+        };
+        let kt = match one(AttributeType::KeyType) {
+            Some(Attribute::KeyType(t)) => Some(t),
+            _ => None,
+        };
+        let modulus = match one(AttributeType::Modulus) {
+            Some(Attribute::Modulus(m)) => Some(trim_zeros(&m).to_vec()).filter(|m| !m.is_empty()),
+            _ => None,
+        };
         infos.push((k, id, label, kt, modulus));
     }
     let cert_modulus = cert.summary.rsa_modulus.as_deref().map(trim_zeros);
@@ -370,69 +487,78 @@ fn find_private_key(session: &Session, cert: &TokenCert) -> Result<ObjectHandle>
         if let Some((k, ..)) = infos.iter().find(|(.., m)| m.as_deref() == Some(cm)) {
             return Ok(*k);
         }
-    }
-    let pool: Vec<_> = infos
-        .iter()
-        .filter(|(_, _, _, kt, _)| kt.is_none() || *kt == Some(KeyType::RSA))
-        .filter(|(.., m)| m.is_none() || cert_modulus.is_none())
-        .collect();
-
-    if let Some(cid) = cert
-        .id
-        .as_deref()
-        .map(normalize_id)
-        .filter(|c| !c.is_empty())
-    {
-        if let Some((k, ..)) = pool
+        // A few drivers report the modulus little-endian.
+        let reversed: Vec<u8> = cm.iter().rev().copied().collect();
+        if let Some((k, ..)) = infos
             .iter()
-            .find(|(_, id, ..)| id.as_deref().map(normalize_id) == Some(cid))
+            .find(|(.., m)| m.as_deref().map(trim_zeros) == Some(trim_zeros(&reversed)))
         {
             return Ok(*k);
         }
     }
-    if !cert.label.is_empty() {
-        if let Some((k, ..)) = pool.iter().find(|(_, _, l, ..)| *l == cert.label) {
+    let rsa: Vec<_> = infos
+        .iter()
+        .filter(|(_, _, _, kt, _)| kt.is_none() || *kt == Some(KeyType::RSA))
+        .collect();
+    let cid = cert
+        .id
+        .as_deref()
+        .map(normalize_id)
+        .filter(|c| !c.is_empty());
+    // First keys whose modulus is unknown (safe), then, if the driver's modulus looks wrong,
+    // every RSA key: the server checks the finished signature against the certificate, so a
+    // wrong pick is refused there rather than producing a bad file.
+    let strict: Vec<_> = rsa
+        .iter()
+        .copied()
+        .filter(|(.., m)| m.is_none() || cert_modulus.is_none())
+        .collect();
+    for pool in [strict, rsa.clone()] {
+        if let Some(cid) = cid {
+            if let Some((k, ..)) = pool
+                .iter()
+                .find(|(_, id, ..)| id.as_deref().map(normalize_id) == Some(cid))
+            {
+                return Ok(*k);
+            }
+        }
+        if !cert.label.is_empty() {
+            if let Some((k, ..)) = pool.iter().find(|(_, _, l, ..)| *l == cert.label) {
+                return Ok(*k);
+            }
+        }
+        if pool.len() == 1 {
+            return Ok(pool[0].0);
+        }
+        if let Some((k, ..)) = pool.get(cert.index) {
             return Ok(*k);
         }
     }
-    if pool.len() == 1 {
-        return Ok(pool[0].0);
-    }
-    if let Some((k, ..)) = pool.get(cert.index) {
-        return Ok(*k);
-    }
+    let hex = |v: &[u8]| v.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let objects = describe_objects(session);
+    let ids: Vec<String> = infos
+        .iter()
+        .map(|(_, id, label, _, m)| {
+            format!(
+                "{}/{}/{}",
+                id.as_deref().map(hex).unwrap_or_else(|| "-".into()),
+                if label.is_empty() { "-" } else { label },
+                m.as_ref().map(|m| m.len() * 8).unwrap_or(0)
+            )
+        })
+        .collect();
     Err(TokenError::new(
         ErrorCode::General,
-        "no private key matches the selected certificate (modulus/CKA_ID/label)",
+        format!(
+            "no private key matches the selected certificate (keys={} rsa={} certId={} certLabel={} keys=[{}] objects=[{}])",
+            infos.len(),
+            rsa.len(),
+            cid.map(hex).unwrap_or_else(|| "-".into()),
+            if cert.label.is_empty() { "-" } else { &cert.label },
+            ids.join(", "),
+            objects
+        ),
     ))
-}
-
-/// CA certificates present on the token that chain up from the signer (issuer == subject).
-fn build_chain(signer: &TokenCert, all: &[TokenCert]) -> Vec<Vec<u8>> {
-    use pdfsign_core::cades::parse_certificate;
-    let mut chain = Vec::new();
-    let Ok(mut current) = parse_certificate(&signer.der) else {
-        return chain;
-    };
-    for _ in 0..8 {
-        let issuer = current.tbs_certificate.issuer.clone();
-        if issuer == current.tbs_certificate.subject {
-            break;
-        }
-        let next = all.iter().find_map(|c| {
-            let parsed = parse_certificate(&c.der).ok()?;
-            (parsed.tbs_certificate.subject == issuer && !chain.contains(&c.der))
-                .then(|| (c.der.clone(), parsed))
-        });
-        match next {
-            Some((der, parsed)) => {
-                chain.push(der);
-                current = parsed;
-            }
-            None => break,
-        }
-    }
-    chain
 }
 
 /// How the RSA signature is produced on the device.
@@ -446,8 +572,10 @@ pub enum SignMechanism {
 }
 
 pub struct TokenSigner {
-    session: Session,
-    key: ObjectHandle,
+    /// PKCS#11 session holding the key; None when signing through the Windows store.
+    session: Option<Session>,
+    key: Option<ObjectHandle>,
+    store: Option<crate::wincert::StoreKey>,
     cert: TokenCert,
     chain: Vec<Vec<u8>>,
     mechanism: SignMechanism,
@@ -460,13 +588,19 @@ impl TokenSigner {
         &self.cert
     }
 
+    /// Signs through the Windows certificate store: the token software may show its own PIN
+    /// dialog, so the app should not keep a window above it.
+    pub fn via_windows_store(&self) -> bool {
+        self.store.is_some()
+    }
+
     pub fn mechanism(&self) -> SignMechanism {
         self.mechanism
     }
 
     fn context_login(&self) -> std::result::Result<(), String> {
-        if let Some(pin) = &self.context_pin {
-            self.session
+        if let (Some(pin), Some(session)) = (&self.context_pin, &self.session) {
+            session
                 .login(UserType::ContextSpecific, Some(pin))
                 .map_err(err_string)?;
         }
@@ -487,13 +621,17 @@ impl TokenSigner {
             }
             SignMechanism::Sha256RsaPkcs => (Mechanism::Sha256RsaPkcs, message.to_vec()),
         };
-        self.session.sign(&mechanism, self.key, &data)
+        match (&self.session, self.key) {
+            (Some(session), Some(key)) => session.sign(&mechanism, key, &data),
+            _ => Err(CkError::NotSupported),
+        }
     }
 }
 
 fn err_string(e: CkError) -> String {
+    // "CODE: message": the job runner and the app read the code, the user reads the message.
     let te: TokenError = e.into();
-    format!("{}: {}", te.code.as_str(), te.detail)
+    format!("{}: {}", te.code.as_str(), te.user_message())
 }
 
 fn is_mechanism_unsupported(e: &CkError) -> bool {
@@ -520,15 +658,24 @@ impl RawSigner for TokenSigner {
     }
 
     fn sign_sha256_digest(&mut self, digest: &[u8; 32]) -> std::result::Result<Vec<u8>, String> {
+        if let Some(store) = &self.store {
+            return store.sign_sha256_digest(digest);
+        }
         self.context_login()?;
         let mut digest_info = SHA256_DIGEST_INFO_PREFIX.to_vec();
         digest_info.extend_from_slice(digest);
-        self.session
-            .sign(&Mechanism::RsaPkcs, self.key, &digest_info)
-            .map_err(err_string)
+        match (&self.session, self.key) {
+            (Some(session), Some(key)) => session
+                .sign(&Mechanism::RsaPkcs, key, &digest_info)
+                .map_err(err_string),
+            _ => Err("GENERAL: không có phiên ký".into()),
+        }
     }
 
     fn sign_sha256_message(&mut self, message: &[u8]) -> std::result::Result<Vec<u8>, String> {
+        if let Some(store) = &self.store {
+            return store.sign_sha256_digest(&pdfsign_core::cades::sha256(message));
+        }
         self.context_login()?;
         match self.sign_with(self.mechanism, message) {
             Ok(sig) => Ok(sig),
@@ -549,6 +696,8 @@ impl RawSigner for TokenSigner {
 
 impl Drop for TokenSigner {
     fn drop(&mut self) {
-        let _ = self.session.logout();
+        if let Some(session) = &self.session {
+            let _ = session.logout();
+        }
     }
 }

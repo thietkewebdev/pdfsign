@@ -467,11 +467,32 @@ a:hover { text-decoration: underline; }
 .ok { color: var(--ok); font-size: 13px; }
 
 .viewer-layout { display: grid; grid-template-columns: 280px 1fr; gap: 16px; min-height: 70vh; }
+.viewer-layout-sign { padding-bottom: 72px; }
 .viewer-canvas-wrap {
   position: relative; background: #e2e8f0; border: 1px solid var(--line);
   border-radius: 12px; overflow: auto; min-height: 520px;
   display: grid; place-items: start center; padding: 16px;
 }
+.sign-sticky-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px -8px 0;
+  padding: 12px 16px;
+  background: color-mix(in srgb, #0F172A 92%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.12);
+}
+.sign-sticky-bar .btn-primary {
+  min-width: 120px;
+  background: #E11D48;
+  border-color: #E11D48;
+}
+.sign-sticky-bar .btn-ghost { color: #fff; border-color: rgba(255,255,255,0.25); }
 .page-stage { position: relative; background: #fff; border: 1px solid var(--line); }
 .page-stage canvas { display: block; }
 .sig-box {
@@ -520,3 +541,21 @@ a:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) {
   .skeleton { animation: none; }
 }
+
+.btn.btn-danger { background: #dc2626; color: #fff; border-color: #dc2626; }
+.btn.btn-danger:hover:not(:disabled) { background: #b91c1c; }
+.doc-actions { white-space: nowrap; }
+.doc-actions .doc-del { margin-left: 14px; color: #b91c1c; background: none; border: 0; padding: 0; font: inherit; font-size: 13px; cursor: pointer; }
+.doc-actions .doc-del:hover { text-decoration: underline; }
+a.linkish { color: var(--brand-ink); font-weight: 600; text-decoration: none; }
+a.linkish:hover { text-decoration: underline; }
+
+/* Bank logo strips (vnlogos) */
+.bank-strip { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bank-strip li {
+  display: flex; align-items: center; justify-content: center;
+  height: 38px; padding: 0 12px; border-radius: 10px;
+  background: #fff; box-shadow: 0 0 0 1px var(--line);
+}
+.bank-strip img { display: block; max-width: 92px; object-fit: contain; }
+.doc-actions .doc-send { margin-left: 14px; font-size: 13px; }

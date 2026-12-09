@@ -21,8 +21,33 @@ env:
   CARGO_TERM_COLOR: always
   DATABASE_URL: postgres://pdfsign:pdfsign@127.0.0.1:5432/pdfsign
   APP_URL: http://127.0.0.1:8080
+  PUBLIC_BASE_URL: http://127.0.0.1:8080
+  JWT_SECRET: ci-pdfsign-jwt-secret-at-least-32-chars
+  PDFSIGN_ALLOW_INSECURE_DEV: "1"
   APP_PUBLIC_HOST: localhost
   STORAGE_DIR: /tmp/pdfsign-web-storage
+  DOWNLOADS_DIR: /tmp/pdfsign-web-downloads
+  ADMIN_EMAILS: ci-admin@pdfsign.local
+  # Local mocks started by scripts/test-auth-mail.sh
+  DIGIMAIL_API_URL: http://127.0.0.1:9911
+  DIGIMAIL_API_KEY: test-digimail-key
+  GOOGLE_CLIENT_ID: test-google-client
+  GOOGLE_CLIENT_SECRET: test-google-secret
+  GOOGLE_AUTH_URL: http://127.0.0.1:9912/auth
+  GOOGLE_TOKEN_URL: http://127.0.0.1:9912/token
+  GOOGLE_USERINFO_URL: http://127.0.0.1:9912/userinfo
+  # SePay webhook is simulated by scripts/test-sepay.sh (test values only)
+  SEPAY_WEBHOOK_KEY: test-sepay-key
+  SEPAY_HMAC_SECRET: test-sepay-hmac
+  SEPAY_BANK_ACCOUNT: "0123456789"
+  SEPAY_BANK_CODE: MBBank
+  SEPAY_ACCOUNT_NAME: CONG TY DIGITECH
+  # Signed documents: no live timestamp authority in tests
+  ESIGN_TIMESTAMP: "0"
+  # All suites hit one server from one IP, back to back
+  RATE_LIMIT_PER_MINUTE: "5000"
+  # Webhook tests post to a receiver on 127.0.0.1
+  WEBHOOK_ALLOW_PRIVATE: "1"
 
 jobs:
   linux:
@@ -57,10 +82,15 @@ jobs:
       - name: Build UI
         working-directory: pdfsign-web-rust/web
         run: npm install && npm run build
+      - name: UI unit tests
+        working-directory: pdfsign-web-rust/web
+        run: npm test
       - name: Build API + CLI
         run: |
           cargo build --release -p pdfsign-web --manifest-path pdfsign-web-rust/Cargo.toml
           cargo build -p pdfsign-cli --manifest-path pdfsign-signer-rust/Cargo.toml
+      - name: Unit tests
+        run: cargo test -p pdfsign-web --manifest-path pdfsign-web-rust/Cargo.toml
       - name: Start server
         working-directory: pdfsign-web-rust
         run: |
@@ -75,7 +105,25 @@ jobs:
       - name: SoftHSM job e2e
         env:
           PDFSIGN_BIN: pdfsign-signer-rust/target/debug/pdfsign
-        run: bash pdfsign-web-rust/scripts/e2e-web-job.sh
+        run: |
+          bash pdfsign-web-rust/scripts/e2e-web-job.sh
+          bash pdfsign-web-rust/scripts/e2e-web-template.sh
+      - name: Job security regressions
+        run: bash pdfsign-web-rust/scripts/test-job-security.sh
+      - name: Storage HMAC auth
+        run: bash pdfsign-web-rust/scripts/test-storage-auth.sh
+      - name: Guest limit
+        run: bash pdfsign-web-rust/scripts/test-guest-limit.sh
+      - name: System admin
+        run: bash pdfsign-web-rust/scripts/test-admin.sh
+      - name: Email (DigiMail) + password reset + Google sign-in
+        run: bash pdfsign-web-rust/scripts/test-auth-mail.sh
+      - name: Plans (Free/Pro, storage, file retention, grace period)
+        run: bash pdfsign-web-rust/scripts/test-plans.sh
+      - name: Signed documents (numbering, QR verify, multi-file, OTP e-signature, token + tax code, bộ hồ sơ)
+        run: bash pdfsign-web-rust/scripts/test-envelopes.sh
+      - name: Automatic payment (SePay VietQR webhook)
+        run: bash pdfsign-web-rust/scripts/test-sepay.sh
       - name: Dump server log on failure
         if: failure()
         run: tail -n 200 /tmp/pdfsign-web.log || true

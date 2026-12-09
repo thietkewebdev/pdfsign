@@ -34,6 +34,13 @@ pub const DLL_PATTERNS: &[&str] = &[
     "easyca",
     "bkav",
     "etoken",
+    // FastCA (Feitian ePass2003Auto, CSP "FastCA CSP 1.0"): PKCS#11 is System32\fca_v1.dll.
+    "fastca",
+    "fast-ca",
+    "fca_v",
+    // Vina-CA (VINA): PKCS#11 is System32\Vina-CAv3.dll (older: Vina-CAv2.dll, Vina-CA.dll).
+    "vina-ca",
+    "vinaca",
     // Feitian / Watchdata / G+D / OpenSC / Thales / Atos / A.E.T. / Gemalto / CA2 / SAVIS /
     // SoftDreams / WinCA / NewCA / K-Sign middleware names.
     "ngp11",
@@ -83,6 +90,12 @@ pub const VENDOR_DIR_MARKERS: &[&str] = &[
     "bkav",
     "easyca",
     "easysign",
+    "fastca",
+    "fast-ca",
+    "fast ca",
+    "vina-ca",
+    "vinaca",
+    "vina ca",
     "feitian",
     "watchdata",
     "gemalto",
@@ -124,6 +137,16 @@ pub struct KnownModule {
 }
 
 pub const KNOWN_WINDOWS: &[KnownModule] = &[
+    KnownModule {
+        vendor: "FastCA",
+        path: r"C:\Windows\System32\fca_v1.dll",
+        verified: true,
+    },
+    KnownModule {
+        vendor: "Vina-CA",
+        path: r"C:\Windows\System32\Vina-CAv3.dll",
+        verified: false,
+    },
     KnownModule {
         vendor: "SafeNet/Thales eToken",
         path: r"C:\Windows\System32\eTPKCS11.dll",
@@ -208,6 +231,8 @@ pub enum Source {
     PreferredViettel,
     Known,
     Scan,
+    /// Picked from the inserted card's PC/SC registration, without a disk scan.
+    PcSc,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -353,6 +378,13 @@ pub fn vendor_for(path: &Path) -> Option<String> {
         ("softdreams", "EasyCA (SoftDreams)"),
         ("smartsign", "SmartSign (VNPT-SmartCA)"),
         ("misa", "MISA-CA"),
+        ("fca_v", "FastCA"),
+        ("fastca", "FastCA"),
+        ("fast-ca", "FastCA"),
+        ("fast ca", "FastCA"),
+        ("vina-ca", "Vina-CA"),
+        ("vinaca", "Vina-CA"),
+        ("vina ca", "Vina-CA"),
         ("efy", "EFY-CA"),
         ("trustca", "TrustCA (SAVIS)"),
         ("savis", "TrustCA (SAVIS)"),
@@ -436,6 +468,67 @@ pub fn discover(user: Option<&Path>) -> Vec<ModuleCandidate> {
     out
 }
 
+fn has_token(path: &Path) -> bool {
+    crate::token::Module::load(path)
+        .and_then(|m| m.token_slots())
+        .is_ok_and(|s| !s.is_empty())
+}
+
+/// Fast path for signing: modules that have an inserted token, chosen from the cards' PC/SC
+/// registration (see [`crate::pcsc`]) plus the remembered `user` module. Falls back to the
+/// full [`discover`] scan when an env override is set, PC/SC reports no card, any inserted
+/// card is not mapped to a driver yet, or no mapped driver sees a token.
+pub fn discover_present(user: Option<&Path>) -> Vec<ModuleCandidate> {
+    if ["PDFSIGN_PKCS11_MODULE", "PKCS11_DLL"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some())
+    {
+        return discover(user);
+    }
+    let cards = crate::pcsc::present_cards();
+    if cards.is_empty()
+        || cards
+            .iter()
+            .any(|c| crate::pcsc::module_hints(c).is_empty())
+    {
+        return discover(user);
+    }
+    let system32 = std::env::var_os("SystemRoot")
+        .map(|r| PathBuf::from(r).join("System32"))
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32"));
+    let mut out: Vec<ModuleCandidate> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push = |path: PathBuf, source: Source, out: &mut Vec<ModuleCandidate>| {
+        if seen.insert(norm(&path)) && is_pkcs11_module(&path) && has_token(&path) {
+            out.push(ModuleCandidate {
+                vendor: vendor_for(&path),
+                path,
+                source,
+            });
+        }
+    };
+    if let Some(p) = user {
+        push(p.to_path_buf(), Source::UserSpecified, &mut out);
+    }
+    for card in &cards {
+        // First mapped driver that sees a token wins for this card (v6 before v5, ...).
+        for name in crate::pcsc::module_hints(card) {
+            let path = system32.join(name);
+            let before = out.len();
+            if path.is_file() {
+                push(path, Source::PcSc, &mut out);
+            }
+            if out.len() > before {
+                break;
+            }
+        }
+    }
+    if out.is_empty() {
+        return discover(user);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,6 +540,19 @@ mod tests {
         assert!(matches_heuristic("BkavCA.dll"));
         assert!(!matches_heuristic("kernel32.dll"));
         assert!(is_vendor_dir("Viettel-CA Token Manager"));
+        assert!(is_vendor_dir("FastCA Token Manager"));
+        assert!(matches_heuristic("FastCA_P11.dll"));
+        assert!(matches_heuristic("fca_v1.dll"));
+        assert!(matches_heuristic("Vina-CAv3.dll"));
+        assert!(is_vendor_dir("Vina-CA Token Manager"));
+        assert_eq!(
+            vendor_for(Path::new(r"C:\Windows\System32\Vina-CAv3.dll")).as_deref(),
+            Some("Vina-CA")
+        );
+        assert_eq!(
+            vendor_for(Path::new(r"C:\Windows\System32\fca_v1.dll")).as_deref(),
+            Some("FastCA")
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { api, ApiError, User } from "../api";
+import { GoogleButton, useAuthConfig } from "./AuthShell";
 
 export default function AuthGateModal({
   open,
@@ -18,6 +19,7 @@ export default function AuthGateModal({
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const cfg = useAuthConfig();
 
   if (!open) return null;
 
@@ -49,6 +51,14 @@ export default function AuthGateModal({
         <p className="muted" style={{ margin: "8px 0 16px" }}>
           {resumeHint || "Đã dùng hết 2 file ký thử. Đăng ký hoặc đăng nhập để tiếp tục."}
         </p>
+        {cfg?.google && (
+          <>
+            <GoogleButton next={typeof window !== "undefined" ? window.location.pathname : "/"} label="Tiếp tục với Google" />
+            <div className="a-or">
+              <span>hoặc dùng email</span>
+            </div>
+          </>
+        )}
         {mode === "register" && (
           <div className="field">
             <label htmlFor="gate-name">Tên</label>

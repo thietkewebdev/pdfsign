@@ -20,7 +20,7 @@ pub enum Error {
     Der(#[from] der::Error),
     #[error("signature too large for reserved /Contents ({needed} > {reserved} bytes)")]
     ContentsTooSmall { needed: usize, reserved: usize },
-    #[error("signer error: {0}")]
+    #[error("{0}")]
     Signer(String),
     #[error("timestamp (TSA) error: {0}")]
     Tsa(String),

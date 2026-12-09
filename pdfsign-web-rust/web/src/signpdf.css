@@ -1,0 +1,87 @@
+/* /sign-pdf tool */
+.sp-wrap { max-width: 1040px; }
+.sp-drop {
+  display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; cursor: pointer;
+  padding: 48px 24px; border-radius: 18px; border: 1.5px dashed #cbd5e1; background: #fff;
+  transition: border-color var(--dur-short), background var(--dur-short), box-shadow var(--dur-short);
+}
+.sp-drop:hover, .sp-drop.over { border-color: var(--brand); background: #fff7f8; box-shadow: 0 10px 30px rgba(225, 29, 72, 0.08); }
+.sp-drop:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+.sp-drop strong { font-size: 19px; letter-spacing: -0.01em; }
+.sp-drop > span:not(.btn):not(.sp-drop-ico) { color: var(--muted); font-size: 14px; max-width: 46ch; }
+.sp-drop .btn { margin-top: 6px; pointer-events: none; }
+.sp-drop-ico { width: 60px; height: 60px; border-radius: 16px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); }
+.sp-err { color: var(--bad); font-size: 13px; font-weight: 600; }
+
+.sp-app { display: flex; flex-direction: column; gap: 12px; }
+.sp-bar {
+  position: sticky; top: 64px; z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(8px);
+  border: 1px solid var(--line); box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+}
+.sp-file { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; font-size: 13px; font-weight: 600; }
+.sp-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.sp-sigs { display: flex; align-items: center; gap: 6px; }
+.sp-sig { width: 72px; height: 36px; border-radius: 8px; border: 1px solid var(--line); background: #fff; padding: 3px 6px; cursor: pointer; }
+.sp-sig.on { border-color: var(--brand); box-shadow: 0 0 0 2px #fecdd3; }
+.sp-sig img { width: 100%; height: 100%; object-fit: contain; }
+.sp-hint { margin: 0; font-size: 13px; color: var(--muted); }
+.sp-done { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; background: #ecfdf5; border: 1px solid #a7f3d0; font-size: 14px; color: #065f46; }
+.sp-done > svg { flex-shrink: 0; }
+.sp-done div { flex: 1; }
+
+.sp-stage { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 18px 0; background: #eef2f6; border-radius: 16px; }
+.sp-page { position: relative; background: #fff; box-shadow: 0 2px 12px rgba(15, 23, 42, 0.12); cursor: crosshair; touch-action: pan-y; }
+.sp-page canvas { display: block; }
+.sp-page-no { position: absolute; left: 8px; top: 8px; font-size: 11px; color: #64748b; background: rgba(255, 255, 255, 0.9); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
+.sp-box { position: absolute; cursor: move; outline: 1px dashed transparent; touch-action: none; }
+.sp-box:hover, .sp-box.on, .sp-box:focus-visible { outline-color: var(--brand); background: rgba(225, 29, 72, 0.04); }
+.sp-box img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; }
+.sp-box-x, .sp-box-h { position: absolute; opacity: 0; transition: opacity var(--dur-micro); }
+.sp-box:hover .sp-box-x, .sp-box.on .sp-box-x, .sp-box:hover .sp-box-h, .sp-box.on .sp-box-h { opacity: 1; }
+.sp-box-x {
+  top: -11px; right: -11px; width: 22px; height: 22px; border-radius: 50%; border: none; cursor: pointer;
+  background: var(--ink); color: #fff; font-size: 14px; line-height: 1; display: grid; place-items: center;
+}
+.sp-box-h { right: -6px; bottom: -6px; width: 12px; height: 12px; border-radius: 3px; background: var(--brand); cursor: nwse-resize; border: 2px solid #fff; }
+
+.sp-modal { width: min(560px, 100%); }
+.sp-modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.icon-btn.dark { color: var(--muted); font-size: 22px; }
+.icon-btn.dark:hover { background: #f1f5f9; color: var(--ink); }
+.sp-modal .seg { margin-bottom: 14px; }
+.sp-typed { display: flex; flex-direction: column; gap: 12px; }
+.sp-font-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.sp-font {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 8px; border-radius: 10px;
+  border: 1px solid var(--line); background: #fff; cursor: pointer; font-size: 24px; overflow: hidden; white-space: nowrap;
+}
+.sp-font small { font-family: var(--font-body); font-size: 11px; color: var(--muted); }
+.sp-font.on { border-color: var(--brand); box-shadow: 0 0 0 2px #fecdd3; }
+.sp-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.sp-inks { display: flex; gap: 8px; }
+.sp-ink { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
+.sp-ink.on { box-shadow: 0 0 0 2px var(--ink); }
+.sp-upload {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 32px 16px; text-align: center; cursor: pointer;
+  border: 1.5px dashed #cbd5e1; border-radius: 12px; color: var(--muted); font-size: 13px;
+}
+.sp-upload:hover { border-color: var(--brand); background: #fff7f8; }
+.sp-upload strong { color: var(--ink); font-size: 15px; }
+
+.sp-how { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.sp-how h2 { font-size: 17px; margin: 10px 0 6px; }
+.sp-how p { margin: 0; color: #475569; line-height: 1.65; font-size: 14px; }
+.sp-step-n { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; background: var(--ink); color: #fff; }
+.cmp { width: 100%; border-collapse: collapse; font-size: 14px; background: #fff; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+.cmp th, .cmp td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; text-align: left; }
+.cmp thead th { background: #f8fafc; font-size: 13px; }
+.cmp tbody th { font-weight: 600; color: #475569; }
+.cmp td:last-child { color: #065f46; font-weight: 600; }
+
+@media (max-width: 760px) {
+  .sp-how { grid-template-columns: 1fr; }
+  .sp-bar { top: 8px; }
+  .sp-file span { max-width: 140px; }
+  .sp-font-grid { grid-template-columns: 1fr; }
+}
