@@ -82,6 +82,9 @@ jobs:
       - name: Build UI
         working-directory: pdfsign-web-rust/web
         run: npm install && npm run build
+      - name: UI unit tests
+        working-directory: pdfsign-web-rust/web
+        run: npm test
       - name: Build API + CLI
         run: |
           cargo build --release -p pdfsign-web --manifest-path pdfsign-web-rust/Cargo.toml

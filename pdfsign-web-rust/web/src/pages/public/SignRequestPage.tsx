@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../../api";
+import { AppPrompt, appSeenHere, canRunApp, LaunchWatch, rememberAppSeen } from "../../appLaunch";
+import AppMissingModal from "../../components/AppMissingModal";
 import { BrandLockup } from "../../components/Brand";
 import Icon from "../../components/Icon";
 import PdfPages, { PageBox } from "../../components/PdfPages";
@@ -40,6 +42,8 @@ type View = {
     docsSigned: number[];
     otpVerified: boolean;
     signedAt?: string | null;
+    /** Latest desktop job; appOpened once the app fetched it. */
+    job?: { id: string; appOpened: boolean } | null;
   };
   signers: { order: number; name: string; org?: string | null; party?: string | null; method: SignMethod; status: SignerStatus; signedAt?: string | null; isMe: boolean }[];
 };
@@ -407,40 +411,66 @@ function ElectronicFlow({ token, view, onChanged }: { token: string; view: View;
 
 function DigitalFlow({ token, view, onChanged }: { token: string; view: View; onChanged: () => Promise<void> }) {
   const [link, setLink] = useState("");
+  const [prompt, setPrompt] = useState<AppPrompt>(null);
+  const jobId = useRef("");
+  const timer = useRef<number | null>(null);
+  const watch = useRef<LaunchWatch | null>(null);
+  if (!watch.current)
+    watch.current = new LaunchWatch({
+      canRun: () => canRunApp(),
+      seen: appSeenHere,
+      remember: rememberAppSeen,
+      open: (l) => {
+        window.location.href = l;
+      },
+      show: setPrompt,
+    });
   const { docsToSign, docsSigned } = view.me;
   const left = docsToSign.filter((d) => !docsSigned.includes(d));
   // A file finished: stop waiting, offer the next one.
   const signedCount = docsSigned.length;
   useEffect(() => {
     setLink("");
+    jobId.current = "";
+    watch.current?.stop();
+    setPrompt(null);
     if (timer.current) window.clearInterval(timer.current);
   }, [signedCount]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const timer = useRef<number | null>(null);
+
+  // The poll below reloads the view; the app claiming our job closes the modal.
+  const job = view.me.job;
+  useEffect(() => {
+    if (job && job.appOpened && job.id === jobId.current) watch.current?.claimed();
+  }, [job?.id, job?.appOpened]);
 
   useEffect(
     () => () => {
       if (timer.current) window.clearInterval(timer.current);
+      watch.current?.stop();
     },
     [],
   );
 
   async function start() {
+    if (watch.current?.blocked()) return;
     setBusy(true);
     setErr("");
     try {
-      const r = await api<{ deepLink: string }>(`/sign/${token}/job`, { method: "POST" });
+      const r = await api<{ jobId: string; deepLink: string }>(`/sign/${token}/job`, { method: "POST" });
+      jobId.current = r.jobId;
       setLink(r.deepLink);
-      window.location.href = r.deepLink;
+      watch.current?.launch(r.deepLink);
       if (timer.current) window.clearInterval(timer.current);
-      timer.current = window.setInterval(() => !document.hidden && void onChanged(), 3000);
+      timer.current = window.setInterval(() => !document.hidden && void onChanged(), 2000);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Không bắt đầu được phiên ký");
     } finally {
       setBusy(false);
     }
   }
+  const relaunch = () => link && watch.current?.launch(link);
 
   return (
     <div className="sr-flow">
@@ -470,12 +500,13 @@ function DigitalFlow({ token, view, onChanged }: { token: string; view: View; on
         <div className="sr-waiting">
           <span className="co-pulse" aria-hidden />
           <span>Đang chờ app PDFSign ký. Trang tự cập nhật khi ký xong.</span>
-          <a className="btn btn-ghost btn-sm" href={link}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={relaunch}>
             Mở lại app
-          </a>
+          </button>
         </div>
       )}
       {err && <p className="env-err">{err}</p>}
+      {prompt && <AppMissingModal prompt={prompt} onRelaunch={relaunch} onClose={() => setPrompt(null)} />}
     </div>
   );
 }

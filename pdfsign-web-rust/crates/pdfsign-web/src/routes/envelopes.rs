@@ -1912,6 +1912,13 @@ pub async fn sign_view(
     let done = signed_positions(&state, &me.id).await?;
     let t = doc_type(&env.doc_type);
     let available = files.iter().all(|f| f["available"] == json!(true));
+    // Latest desktop job: the page polls this to know whether the app claimed it.
+    let job: Option<(String, bool)> = sqlx::query_as(
+        "SELECT id, launch_used_at IS NOT NULL FROM signing_jobs WHERE envelope_signer_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(&me.id)
+    .fetch_optional(&state.db)
+    .await?;
     Ok(Json(json!({
         "envelope": {
             "title": env.title, "message": env.message,
@@ -1935,6 +1942,7 @@ pub async fn sign_view(
             "docsToSign": to_sign, "docsSigned": done,
             "otpVerified": otp_fresh(&me),
             "signedAt": ts(me.signed_at),
+            "job": job.map(|(id, claimed)| json!({ "id": id, "appOpened": claimed })),
         },
         "signers": signers.iter().filter(|s| !is_cc(s)).map(|s| json!({
             "order": s.order_index, "name": s.name, "org": s.org, "party": s.party, "method": s.method, "status": s.status,

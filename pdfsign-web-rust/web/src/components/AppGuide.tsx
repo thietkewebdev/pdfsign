@@ -1,23 +1,7 @@
 import { useEffect, useState } from "react";
 import { WINDOWS_INSTALLER_URL, WINDOWS_APP_VERSION } from "../homeContent";
 
-export const APP_SEEN_KEY = "pdfsign.appSeen";
-
-export function appSeenHere(): boolean {
-  try {
-    return localStorage.getItem(APP_SEEN_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function rememberAppSeen() {
-  try {
-    localStorage.setItem(APP_SEEN_KEY, "1");
-  } catch {
-    /* private mode */
-  }
-}
+export { appSeenHere, rememberAppSeen } from "../appLaunch";
 
 const isWindows = () => typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
 
